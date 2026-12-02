@@ -551,8 +551,69 @@ function mergeWithDefaultDistributions(loaded: any[]): any[] {
   return initialDefaultFinanceData.distributions;
 }
 
+const DELETED_FINANCE_IDS_KEY = 'hb_deleted_finance_ids';
+
+export function getDeletedFinanceIds(): Set<string> {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(DELETED_FINANCE_IDS_KEY);
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr)) return new Set(arr.map(String));
+      }
+    }
+  } catch {}
+  return new Set();
+}
+
+function markDeletedFinanceIds(ids: string[]) {
+  if (!ids || ids.length === 0) return;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const set = getDeletedFinanceIds();
+      ids.forEach((id) => {
+        if (id) set.add(String(id));
+      });
+      localStorage.setItem(DELETED_FINANCE_IDS_KEY, JSON.stringify(Array.from(set)));
+    }
+  } catch {}
+}
+
+function unmarkDeletedFinanceId(id: string) {
+  if (!id) return;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const set = getDeletedFinanceIds();
+      if (set.has(String(id))) {
+        set.delete(String(id));
+        localStorage.setItem(DELETED_FINANCE_IDS_KEY, JSON.stringify(Array.from(set)));
+      }
+    }
+  } catch {}
+}
+
+function safeSaveFinanceLocalStorage(key: string, data: any) {
+  if (typeof localStorage === 'undefined') return;
+  const serialized = JSON.stringify(data);
+  try {
+    localStorage.setItem(key, serialized);
+  } catch {
+    try {
+      localStorage.removeItem('hb_cached_events');
+      localStorage.setItem(key, serialized);
+    } catch {
+      try {
+        localStorage.removeItem('hb_cached_villages');
+        localStorage.setItem(key, serialized);
+      } catch {}
+    }
+  }
+}
+
 export async function loadFinanceData() {
-  // 1. Check local storage cache for instant offline access
+  const deletedIds = getDeletedFinanceIds();
+
+  // 1. Check local storage cache for instant offline access & newly saved items
   let cachedDonations: any[] = [];
   let cachedDistributions: any[] = [];
   let cachedSettings: any = null;
@@ -568,11 +629,14 @@ export async function loadFinanceData() {
           cachedDonations = [];
           cachedDistributions = [];
         } else {
-          cachedDonations = parsed;
+          cachedDonations = Array.isArray(parsed) ? parsed : [];
         }
       }
       const distRaw = localStorage.getItem('hb_cached_distributions');
-      if (distRaw) cachedDistributions = JSON.parse(distRaw) || [];
+      if (distRaw) {
+        const parsedDist = JSON.parse(distRaw);
+        cachedDistributions = Array.isArray(parsedDist) ? parsedDist : [];
+      }
       const setRaw = localStorage.getItem('hb_cached_finance_settings');
       if (setRaw) cachedSettings = JSON.parse(setRaw);
     }
@@ -595,7 +659,7 @@ export async function loadFinanceData() {
     }
   } catch {}
 
-  // 3. Read from Firestore (online or cache) so records and settings added on live deployments are always prioritized
+  // 3. Read from Firestore (online or cache)
   let fsDonations: any[] = [];
   let fsDistributions: any[] = [];
   let fsSettings: any = null;
@@ -614,16 +678,28 @@ export async function loadFinanceData() {
     }
   }
 
-  // Merge by ID (prioritizing live Firestore records over disk ledger)
-  const mergeById = (primary: any[], secondary: any[]) => {
+  // Merge all sources (Firestore + Disk API + Local Cache) so newly created batches/transfers
+  // in localStorage or Disk API are NEVER wiped out when Firestore write quota is exceeded!
+  const mergeAllSources = (fsList: any[], apiList: any[], cacheList: any[]) => {
     const map = new Map<string, any>();
-    for (const item of secondary) {
-      if (item && item.id) map.set(item.id, item);
+    // Base: Firestore records
+    for (const item of fsList) {
+      if (item && item.id && !deletedIds.has(String(item.id))) {
+        map.set(String(item.id), item);
+      }
     }
-    for (const item of primary) {
-      if (item && item.id) {
-        const existing = map.get(item.id);
-        map.set(item.id, existing ? { ...existing, ...item } : item);
+    // Next: Local cached records (includes optimistic / offline saves)
+    for (const item of cacheList) {
+      if (item && item.id && !deletedIds.has(String(item.id))) {
+        const existing = map.get(String(item.id));
+        map.set(String(item.id), existing ? { ...existing, ...item } : item);
+      }
+    }
+    // Highest priority for clean server URLs: Backend API ledger records
+    for (const item of apiList) {
+      if (item && item.id && !deletedIds.has(String(item.id))) {
+        const existing = map.get(String(item.id));
+        map.set(String(item.id), existing ? { ...existing, ...item } : item);
       }
     }
     return Array.from(map.values()).sort((a, b) =>
@@ -633,31 +709,25 @@ export async function loadFinanceData() {
     );
   };
 
-  const combinedDonations =
-    fsDonations.length > 0 || apiDonations.length > 0
-      ? mergeById(fsDonations, apiDonations)
-      : cachedDonations;
-
-  const combinedDistributions =
-    fsDistributions.length > 0 || apiDistributions.length > 0
-      ? mergeById(fsDistributions, apiDistributions)
-      : cachedDistributions;
+  const combinedDonations = mergeAllSources(fsDonations, apiDonations, cachedDonations);
+  const combinedDistributions = mergeAllSources(fsDistributions, apiDistributions, cachedDistributions);
 
   const finalDonations = mergeWithDefaultDonations(
-    combinedDonations.length > 0 ? combinedDonations : initialDefaultFinanceData.donations
+    combinedDonations.length > 0
+      ? combinedDonations
+      : initialDefaultFinanceData.donations.filter((d) => !deletedIds.has(String(d.id)))
   );
   const finalDistributions = mergeWithDefaultDistributions(
-    combinedDistributions.length > 0 ? combinedDistributions : initialDefaultFinanceData.distributions
+    combinedDistributions.length > 0
+      ? combinedDistributions
+      : initialDefaultFinanceData.distributions.filter((d) => !deletedIds.has(String(d.id)))
   );
-  const finalSettings = fsSettings || apiSettings || cachedSettings || initialDefaultFinanceData.financeSettings;
+  const finalSettings =
+    cachedSettings || apiSettings || fsSettings || initialDefaultFinanceData.financeSettings;
 
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem('hb_cached_donations', JSON.stringify(finalDonations));
-      localStorage.setItem('hb_cached_distributions', JSON.stringify(finalDistributions));
-      localStorage.setItem('hb_cached_finance_settings', JSON.stringify(finalSettings));
-    }
-  } catch {}
+  safeSaveFinanceLocalStorage('hb_cached_donations', finalDonations);
+  safeSaveFinanceLocalStorage('hb_cached_distributions', finalDistributions);
+  safeSaveFinanceLocalStorage('hb_cached_finance_settings', finalSettings);
 
   return {
     donations: finalDonations,
@@ -667,17 +737,19 @@ export async function loadFinanceData() {
 }
 
 export async function saveFinanceSettingsToFirestore(settings: { emergencyReservePercent: number }) {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem('hb_cached_finance_settings', JSON.stringify(settings));
-    }
-  } catch {}
+  safeSaveFinanceLocalStorage('hb_cached_finance_settings', settings);
 
-  fetch('/api/save-finance-settings', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(settings),
-  }).catch(() => {});
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 5000);
+    await fetch('/api/save-finance-settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(settings),
+      signal: ctrl.signal,
+    });
+    clearTimeout(timer);
+  } catch {}
 
   try {
     await setDoc(doc(db, CONFIG_COL, 'financeSettings'), sanitizeForFirestore(settings), { merge: true });
@@ -688,26 +760,45 @@ export async function saveFinanceSettingsToFirestore(settings: { emergencyReserv
 
 export async function saveDonationTransactionToFirestore(item: any) {
   const docId = item.id || `don_${Date.now()}`;
-  const payload = { ...item, id: docId };
+  let payload = { ...item, id: docId };
+  unmarkDeletedFinanceId(docId);
+
+  const updateLocalDonationsCache = (record: any) => {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const donRaw = localStorage.getItem('hb_cached_donations');
+        const list = donRaw ? JSON.parse(donRaw) : [...initialDefaultFinanceData.donations];
+        const arr = Array.isArray(list) ? list : [];
+        const idx = arr.findIndex((x: any) => x.id === docId);
+        if (idx >= 0) arr[idx] = record;
+        else arr.unshift(record);
+        safeSaveFinanceLocalStorage('hb_cached_donations', arr);
+      }
+    } catch {}
+  };
 
   // 1. Update localStorage cache immediately
+  updateLocalDonationsCache(payload);
+
+  // 2. Dispatch & await server backend for disk persistence
   try {
-    if (typeof localStorage !== 'undefined') {
-      const donRaw = localStorage.getItem('hb_cached_donations');
-      const list = donRaw ? JSON.parse(donRaw) : [];
-      const idx = list.findIndex((x: any) => x.id === docId);
-      if (idx >= 0) list[idx] = payload;
-      else list.unshift(payload);
-      localStorage.setItem('hb_cached_donations', JSON.stringify(list));
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 6000);
+    const res = await fetch('/api/save-donation', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: ctrl.signal,
+    });
+    clearTimeout(timer);
+    if (res.ok) {
+      const json = await res.json();
+      if (json.success && json.donation) {
+        payload = { ...payload, ...json.donation };
+        updateLocalDonationsCache(payload);
+      }
     }
   } catch {}
-
-  // 2. Dispatch to server backend for disk persistence
-  fetch('/api/save-donation', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  }).catch(() => {});
 
   // 3. Persist to Firestore
   try {
@@ -720,12 +811,13 @@ export async function saveDonationTransactionToFirestore(item: any) {
 }
 
 export async function deleteDonationTransactionFromFirestore(id: string) {
+  markDeletedFinanceIds([id]);
   try {
     if (typeof localStorage !== 'undefined') {
       const donRaw = localStorage.getItem('hb_cached_donations');
       const list = donRaw ? JSON.parse(donRaw) : [];
-      const filtered = list.filter((x: any) => x.id !== id);
-      localStorage.setItem('hb_cached_donations', JSON.stringify(filtered));
+      const filtered = (Array.isArray(list) ? list : []).filter((x: any) => x.id !== id);
+      safeSaveFinanceLocalStorage('hb_cached_donations', filtered);
     }
   } catch {}
 
@@ -746,26 +838,45 @@ export async function deleteDonationTransactionFromFirestore(id: string) {
 
 export async function saveTeamDistributionToFirestore(item: any) {
   const docId = item.id || `dist_${Date.now()}`;
-  const payload = { ...item, id: docId };
+  let payload = { ...item, id: docId };
+  unmarkDeletedFinanceId(docId);
+
+  const updateLocalDistributionsCache = (record: any) => {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const distRaw = localStorage.getItem('hb_cached_distributions');
+        const list = distRaw ? JSON.parse(distRaw) : [...initialDefaultFinanceData.distributions];
+        const arr = Array.isArray(list) ? list : [];
+        const idx = arr.findIndex((x: any) => x.id === docId);
+        if (idx >= 0) arr[idx] = record;
+        else arr.unshift(record);
+        safeSaveFinanceLocalStorage('hb_cached_distributions', arr);
+      }
+    } catch {}
+  };
 
   // 1. Update localStorage cache immediately
+  updateLocalDistributionsCache(payload);
+
+  // 2. Dispatch & await server backend for disk persistence
   try {
-    if (typeof localStorage !== 'undefined') {
-      const distRaw = localStorage.getItem('hb_cached_distributions');
-      const list = distRaw ? JSON.parse(distRaw) : [];
-      const idx = list.findIndex((x: any) => x.id === docId);
-      if (idx >= 0) list[idx] = payload;
-      else list.unshift(payload);
-      localStorage.setItem('hb_cached_distributions', JSON.stringify(list));
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 6000);
+    const res = await fetch('/api/save-distribution', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: ctrl.signal,
+    });
+    clearTimeout(timer);
+    if (res.ok) {
+      const json = await res.json();
+      if (json.success && json.distribution) {
+        payload = { ...payload, ...json.distribution };
+        updateLocalDistributionsCache(payload);
+      }
     }
   } catch {}
-
-  // 2. Dispatch to server backend for disk persistence
-  fetch('/api/save-distribution', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  }).catch(() => {});
 
   // 3. Persist to Firestore
   try {
@@ -778,12 +889,13 @@ export async function saveTeamDistributionToFirestore(item: any) {
 }
 
 export async function deleteTeamDistributionFromFirestore(id: string) {
+  markDeletedFinanceIds([id]);
   try {
     if (typeof localStorage !== 'undefined') {
       const distRaw = localStorage.getItem('hb_cached_distributions');
       const list = distRaw ? JSON.parse(distRaw) : [];
-      const filtered = list.filter((x: any) => x.id !== id);
-      localStorage.setItem('hb_cached_distributions', JSON.stringify(filtered));
+      const filtered = (Array.isArray(list) ? list : []).filter((x: any) => x.id !== id);
+      safeSaveFinanceLocalStorage('hb_cached_distributions', filtered);
     }
   } catch {}
 
@@ -805,30 +917,38 @@ export async function deleteTeamDistributionFromFirestore(id: string) {
 export async function deleteBatchDistributionsFromFirestore(batchId: string, itemIds?: string[], batchName?: string) {
   const ids = Array.isArray(itemIds) ? itemIds : [];
   const idSet = new Set(ids);
+  const removedIds: string[] = [...ids];
 
   try {
     if (typeof localStorage !== 'undefined') {
       const distRaw = localStorage.getItem('hb_cached_distributions');
       const list = distRaw ? JSON.parse(distRaw) : [];
-      const filtered = list.filter((x: any) => {
-        if (idSet.has(x.id)) return false;
-        if (batchId && (x.batchId === batchId || x.batchName === batchId)) return false;
-        if (batchName && (x.batchName === batchName || x.batchId === batchName)) return false;
+      const filtered = (Array.isArray(list) ? list : []).filter((x: any) => {
+        const shouldRemove =
+          idSet.has(x.id) ||
+          (batchId && (x.batchId === batchId || x.batchName === batchId)) ||
+          (batchName && (x.batchName === batchName || x.batchId === batchName));
+        if (shouldRemove && x.id) {
+          removedIds.push(x.id);
+          return false;
+        }
         return true;
       });
-      localStorage.setItem('hb_cached_distributions', JSON.stringify(filtered));
+      safeSaveFinanceLocalStorage('hb_cached_distributions', filtered);
     }
   } catch {}
+
+  markDeletedFinanceIds(removedIds);
 
   try {
     await fetch('/api/delete-batch', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ batchId, ids, batchName }),
+      body: JSON.stringify({ batchId, ids: Array.from(new Set(removedIds)), batchName }),
     });
   } catch {}
 
-  for (const id of ids) {
+  for (const id of Array.from(new Set(removedIds))) {
     try {
       await deleteDoc(doc(db, DISTRIBUTIONS_COL, id));
     } catch {}

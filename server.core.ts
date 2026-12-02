@@ -65,13 +65,11 @@ app.get(['/health', '/api/health', '/_healthz', '/_ah/health'], (_req, res) => {
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
-// Allow cross-origin requests and enforce strict X-Robots-Tag noindex on all server responses
+// Allow cross-origin requests
 app.use((req, res, next) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Cache-Control');
-  res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive, nosnippet, noimageindex, notranslate');
-  res.setHeader('Referrer-Policy', 'no-referrer');
   if (req.method === 'OPTIONS') {
     return res.sendStatus(204);
   }
@@ -1035,11 +1033,12 @@ app.get('/api/finance-data', async (req, res) => {
 
 // Save or Update Donation Record
 app.post('/api/save-donation', async (req, res) => {
-  const item = req.body;
+  let item = req.body;
   if (!item || !item.id) {
     return res.status(400).json({ success: false, message: 'Invalid donation record' });
   }
   try {
+    item = processBase64ImagesInObject(item, 'donation_slip');
     const ledger = readFinanceLedger();
     const idx = ledger.donations.findIndex((d: any) => d.id === item.id);
     if (idx >= 0) {
@@ -1077,11 +1076,12 @@ app.post('/api/delete-donation', async (req, res) => {
 
 // Save or Update Team / Emergency Distribution
 app.post('/api/save-distribution', async (req, res) => {
-  const item = req.body;
+  let item = req.body;
   if (!item || !item.id) {
     return res.status(400).json({ success: false, message: 'Invalid distribution record' });
   }
   try {
+    item = processBase64ImagesInObject(item, 'dist_slip');
     const ledger = readFinanceLedger();
     const idx = ledger.distributions.findIndex((d: any) => d.id === item.id);
     if (idx >= 0) {

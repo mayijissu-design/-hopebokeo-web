@@ -90,6 +90,7 @@ export interface Village {
   lng?: number;
   date: string;
   pinCode?: string;
+  pinColor?: 'red' | 'orange';
   hidden?: boolean;
   history?: VillageUpdateRecord[];
   initialHeard?: number;

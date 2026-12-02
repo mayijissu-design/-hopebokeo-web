@@ -4,6 +4,7 @@ import 'leaflet/dist/leaflet.css';
 import { Ruler, RotateCcw, Check, Layers } from 'lucide-react';
 import { Village, Language } from '../types';
 import { getVillageGPS } from './MapsTab';
+import { DISCIPLESHIP_ORANGE_PINS } from '../utils/mapUtils';
 import { getLocalizedDistrict, getLocalizedVillageName } from '../utils/localization';
 import { formatNumber } from '../utils/numberFormat';
 import { fetchRoadDrivingRoute, RouteResult } from '../utils/roadRouting';
@@ -261,7 +262,7 @@ export const BokeoInteractiveMap: React.FC<BokeoInteractiveMapProps> = ({
       boundsPoints.push([gps.lat, gps.lng]);
 
       // Determine Pin Style (Needle Pin with Pointed Tail - ເຂັມໝຸດມີຫາງ)
-      let pinColor = '#cc0000'; // Vibrant Red
+      let pinColor = v.pinColor === 'orange' ? '#f97316' : '#cc0000'; // Vibrant Orange or Red
       let pinPulse = '';
 
       if (isOrigin) {
@@ -338,6 +339,57 @@ export const BokeoInteractiveMap: React.FC<BokeoInteractiveMapProps> = ({
       });
 
       markersLayer.addLayer(marker);
+    });
+
+    // Plot Discipleship Orange Pins (ໝຸດສີສົ້ມ - ກຳລັງສ້າງຄົນທີ່ນັ້ນ)
+    DISCIPLESHIP_ORANGE_PINS.forEach((pin) => {
+      if (
+        selectedDistrict !== 'all' &&
+        !pin.districtLo.includes(selectedDistrict) &&
+        !pin.districtEn.toLowerCase().includes(selectedDistrict.toLowerCase())
+      ) {
+        return;
+      }
+
+      const isSelected = selectedChurch === pin.id;
+      boundsPoints.push([pin.lat, pin.lng]);
+
+      const labelText =
+        language === 'lo' ? pin.nameLo : language === 'th' ? pin.nameTh : pin.nameEn;
+
+      const orangeIcon = L.divIcon({
+        className: 'custom-leaflet-marker',
+        html: `
+          <div class="relative flex flex-col items-center group cursor-pointer -translate-x-1/2 -translate-y-full select-none ${
+            isSelected ? 'animate-pulse' : ''
+          }">
+            <div class="px-2 py-0.5 rounded-full text-[10px] font-bold shadow-md border border-white/80 whitespace-nowrap mb-0.5 transition-all pointer-events-none absolute bottom-full z-30 ${
+              isSelected
+                ? 'opacity-100 scale-100 bg-orange-500 text-white ring-2 ring-orange-300'
+                : 'opacity-0 group-hover:opacity-100 scale-90 group-hover:scale-100 bg-orange-600/95 text-white'
+            }">
+              ${isSelected ? '★ ' : ''}${labelText}
+            </div>
+            <div class="relative flex items-center justify-center transition-transform group-hover:scale-115 drop-shadow-md">
+              <svg width="14" height="20" viewBox="0 0 14 20" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M7 19.5C7 19.5 12.5 13 12.5 7.5C12.5 4.19 10.04 1.5 7 1.5C3.96 1.5 1.5 4.19 1.5 7.5C1.5 13 7 19.5 7 19.5Z" fill="#f97316" stroke="#ffffff" stroke-width="1.4"/>
+                <circle cx="7" cy="7.5" r="2.3" fill="#ffffff"/>
+              </svg>
+            </div>
+            <div class="w-2 h-0.5 bg-black/40 rounded-full blur-[0.5px] -mt-0.5"></div>
+          </div>
+        `,
+        iconSize: [14, 20],
+        iconAnchor: [7, 20],
+      });
+
+      const orangeMarker = L.marker([pin.lat, pin.lng], { icon: orangeIcon });
+      orangeMarker.on('click', () => {
+        if (onSelectChurch) {
+          onSelectChurch(isSelected ? 'all' : pin.id);
+        }
+      });
+      markersLayer.addLayer(orangeMarker);
     });
 
     // Handle Distance Measurement Route Line along Real Roads
@@ -438,9 +490,12 @@ export const BokeoInteractiveMap: React.FC<BokeoInteractiveMapProps> = ({
     // Viewport zoom behavior:
     if (selectedChurch !== 'all') {
       const target = displayVillages.find((v) => v.name === selectedChurch);
+      const orangeTarget = DISCIPLESHIP_ORANGE_PINS.find((p) => p.id === selectedChurch);
       if (target) {
         const gps = getVillageGPS(target);
         map.setView([gps.lat, gps.lng], 14, { animate: true });
+      } else if (orangeTarget) {
+        map.setView([orangeTarget.lat, orangeTarget.lng], 14, { animate: true });
       }
     } else if (boundsPoints.length > 0 && selectedDistrict !== 'all') {
       map.fitBounds(boundsPoints, { padding: [50, 50], maxZoom: 13 });

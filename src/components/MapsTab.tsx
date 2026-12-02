@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from "react";
 import { MapPin, ExternalLink, Globe } from "lucide-react";
 import { Village, Language } from "../types";
 import { BokeoInteractiveMap } from "./BokeoInteractiveMap";
-import { parseCoordinatesFromUrl, normalizeCoordinates } from "../utils/mapUtils";
+import { parseCoordinatesFromUrl, normalizeCoordinates, DISCIPLESHIP_ORANGE_PINS } from "../utils/mapUtils";
 import { fetchRoadDrivingRoute, RouteResult } from "../utils/roadRouting";
 import { getLocalizedDistrict, getLocalizedVillageName } from "../utils/localization";
 
@@ -143,6 +143,11 @@ export const MapsTab: React.FC<MapsTabProps> = ({
     return visibleVillages.find((v) => v.name === activeChurch) || null;
   }, [activeChurch, visibleVillages]);
 
+  const selectedOrangePin = useMemo(() => {
+    if (!activeChurch || activeChurch === "all") return null;
+    return DISCIPLESHIP_ORANGE_PINS.find((p) => p.id === activeChurch) || null;
+  }, [activeChurch]);
+
   const fieldPhotoUrl = useMemo(() => {
     if (selectedVillageObj?.imageUrl) return selectedVillageObj.imageUrl;
     const withImg = visibleVillages.find((v) => v.imageUrl && v.imageUrl.trim() !== "");
@@ -154,19 +159,29 @@ export const MapsTab: React.FC<MapsTabProps> = ({
     if (selectedVillageObj) {
       return getLocalizedVillageName(selectedVillageObj, language);
     }
+    if (selectedOrangePin) {
+      return language === "lo"
+        ? selectedOrangePin.nameLo
+        : language === "th"
+        ? selectedOrangePin.nameTh
+        : selectedOrangePin.nameEn;
+    }
     if (selectedDistrict && selectedDistrict !== "all") {
       return getLocalizedDistrict(selectedDistrict, language);
     }
     return language === "lo" ? "ແຂວງບໍ່ແກ້ວ" : language === "th" ? "แขวงบ่อแก้ว" : "Bokeo Province";
-  }, [selectedVillageObj, selectedDistrict, language]);
+  }, [selectedVillageObj, selectedOrangePin, selectedDistrict, language]);
 
   const gpsDisplay = useMemo(() => {
     if (selectedVillageObj) {
       const gps = getVillageGPS(selectedVillageObj);
       return `${gps.lat.toFixed(4)}° N, ${gps.lng.toFixed(4)}° E`;
     }
+    if (selectedOrangePin) {
+      return `${selectedOrangePin.lat.toFixed(4)}° N, ${selectedOrangePin.lng.toFixed(4)}° E`;
+    }
     return "20.2873° N, 100.7098° E";
-  }, [selectedVillageObj]);
+  }, [selectedVillageObj, selectedOrangePin]);
 
   const googleMapsHref = useMemo(() => {
     if (selectedVillageObj) {
@@ -176,47 +191,76 @@ export const MapsTab: React.FC<MapsTabProps> = ({
       const gps = getVillageGPS(selectedVillageObj);
       return `https://www.google.com/maps/search/?api=1&query=${gps.lat},${gps.lng}`;
     }
+    if (selectedOrangePin) {
+      return selectedOrangePin.mapUrl;
+    }
     return "https://www.google.com/maps/search/?api=1&query=20.2873,100.7098";
-  }, [selectedVillageObj]);
+  }, [selectedVillageObj, selectedOrangePin]);
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-      {/* Left Column: Interactive Satellite & Roadmap */}
-      <div className="lg:col-span-8 w-full h-[400px] sm:h-[460px] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-xs relative">
-        <BokeoInteractiveMap
-          villages={visibleVillages}
-          filteredVillages={visibleVillages}
-          selectedChurch={activeChurch}
-          selectedDistrict={selectedDistrict}
-          selectedProvince={selectedProvince}
-          mapType={mapType}
-          onChangeMapType={setMapType}
-          language={language}
-          isDistanceMode={isDistanceMode}
-          onToggleDistanceMode={() => {
-            setIsDistanceMode((prev) => {
-              const next = !prev;
-              if (!next) {
-                setOriginRowId("");
-                setDestRowId("");
-                setRoadRoute(null);
-              }
-              return next;
-            });
-          }}
-          originRowId={originRowId}
-          destRowId={destRowId}
-          roadRoute={roadRoute}
-          isLoadingRoute={isLoadingRoute}
-          onSelectChurch={(name) => setActiveChurch(name)}
-          onSetDistanceOrigin={(rowId) => setOriginRowId(rowId)}
-          onSetDistanceDest={(rowId) => setDestRowId(rowId)}
-          onResetDistance={() => {
-            setOriginRowId("");
-            setDestRowId("");
-            setRoadRoute(null);
-          }}
-        />
+      {/* Left Column: Interactive Satellite & Roadmap + Bottom Legend Note */}
+      <div className="lg:col-span-8 flex flex-col gap-2.5">
+        <div className="w-full h-[400px] sm:h-[460px] rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-xs relative">
+          <BokeoInteractiveMap
+            villages={visibleVillages}
+            filteredVillages={visibleVillages}
+            selectedChurch={activeChurch}
+            selectedDistrict={selectedDistrict}
+            selectedProvince={selectedProvince}
+            mapType={mapType}
+            onChangeMapType={setMapType}
+            language={language}
+            isDistanceMode={isDistanceMode}
+            onToggleDistanceMode={() => {
+              setIsDistanceMode((prev) => {
+                const next = !prev;
+                if (!next) {
+                  setOriginRowId("");
+                  setDestRowId("");
+                  setRoadRoute(null);
+                }
+                return next;
+              });
+            }}
+            originRowId={originRowId}
+            destRowId={destRowId}
+            roadRoute={roadRoute}
+            isLoadingRoute={isLoadingRoute}
+            onSelectChurch={(name) => setActiveChurch(name)}
+            onSetDistanceOrigin={(rowId) => setOriginRowId(rowId)}
+            onSetDistanceDest={(rowId) => setDestRowId(rowId)}
+            onResetDistance={() => {
+              setOriginRowId("");
+              setDestRowId("");
+              setRoadRoute(null);
+            }}
+          />
+        </div>
+
+        {/* Bottom Legend Note for Red & Orange Pins */}
+        <div className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50/90 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex flex-wrap items-center justify-center sm:justify-start gap-x-6 gap-y-2 text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-200">
+          <div className="flex items-center gap-2">
+            <span className="w-3 h-3 rounded-full bg-[#cc0000] border-2 border-white dark:border-slate-900 shadow-xs shrink-0 inline-block" />
+            <span>
+              {language === "lo"
+                ? "ໝຸດສີແດງ ແມ່ນກຸ່ມຂອງພວກເຮົາ"
+                : language === "th"
+                ? "หมุดสีแดง คือกลุ่มของเรา"
+                : "Red pin: Our groups"}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="w-3 h-3 rounded-full bg-[#f97316] border-2 border-white dark:border-slate-900 shadow-xs shrink-0 inline-block" />
+            <span>
+              {language === "lo"
+                ? "ໝຸດສີສົ້ມ ແມ່ນກຳລັງສ້າງຄົນທີ່ນັ້ນ"
+                : language === "th"
+                ? "หมุดสีส้ม คือกำลังสร้างคนที่นั่น"
+                : "Orange pin: Currently discipling people there"}
+            </span>
+          </div>
+        </div>
       </div>
 
       {/* Right Column: Area Field Photograph + GIS Satellite Geodata */}

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Village, Language } from '../types';
 import { getVillageGPS } from './MapsTab';
+import { DISCIPLESHIP_ORANGE_PINS } from '../utils/mapUtils';
 import bokeoGeoData from '../data/bokeoGeoData.json';
 
 export interface LocationItem {
@@ -14,6 +15,7 @@ export interface LocationItem {
   imageUrl: string;
   pinX: number;
   pinY: number;
+  pinColor?: 'red' | 'orange';
   villageRef?: Village;
 }
 
@@ -176,7 +178,8 @@ export const RealBokeoMap: React.FC<RealBokeoMapProps> = ({
   const districts = (bokeoGeoData as any).districts || {};
 
   return (
-    <div className="relative w-full aspect-[860/840] max-w-full sm:max-w-[640px] lg:max-w-[740px] xl:max-w-[820px] mx-auto select-none flex items-center justify-center p-1 sm:p-2">
+    <div className="w-full max-w-full sm:max-w-[640px] lg:max-w-[740px] xl:max-w-[820px] mx-auto select-none flex flex-col items-center">
+      <div className="relative w-full aspect-[860/840] flex items-center justify-center p-1 sm:p-2">
       {/* Left Map Layer Controls: Districts & Highways (stacked vertically down near compass, small text, no dots) */}
       <div className="absolute bottom-20 sm:bottom-24 left-2.5 sm:left-4 z-20 flex flex-col items-start gap-1 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs px-2 py-1.5 rounded-lg border border-slate-200/80 dark:border-slate-800 shadow-2xs">
         {/* Toggle District Borders */}
@@ -365,7 +368,7 @@ export const RealBokeoMap: React.FC<RealBokeoMapProps> = ({
         })}
 
         {/* ========================================================================= */}
-        {/* 6. TINY RED CHURCH DOTS (Minimal, precise GPS locations, non-intrusive)   */}
+        {/* 6. TINY RED & ORANGE DOTS (Minimal, precise GPS locations, non-intrusive) */}
         {/* Completely static, no animation or movement (per user instruction)       */}
         {/* ========================================================================= */}
         {churchLocations.map((loc) => {
@@ -387,6 +390,7 @@ export const RealBokeoMap: React.FC<RealBokeoMapProps> = ({
 
           const [cx, cy] = bokeoGpsToSvg(lng, lat);
           const isSelected = activeLocationId === loc.id;
+          const isOrange = loc.pinColor === 'orange' || loc.villageRef?.pinColor === 'orange';
           const displayName =
             language === 'lo' ? loc.nameLo : language === 'th' ? loc.nameTh : loc.name;
 
@@ -402,16 +406,38 @@ export const RealBokeoMap: React.FC<RealBokeoMapProps> = ({
               {/* Generous touch & click target */}
               <circle cx={cx} cy={cy} r="14" fill="transparent" />
 
-              {/* Tiny Red Church Dot - completely static, no animation or movement */}
+              {/* Tiny Church Dot - completely static, no animation or movement */}
               <circle
                 cx={cx}
                 cy={cy}
                 r={isSelected ? 4.5 : 3.4}
-                fill="#dc2626"
+                fill={isOrange ? '#f97316' : '#dc2626'}
                 stroke="#ffffff"
                 strokeWidth={1.2}
               />
 
+              <title>{displayName}</title>
+            </g>
+          );
+        })}
+
+        {/* Orange Discipleship Pins (ໝຸດສີສົ້ມ - ກຳລັງສ້າງຄົນທີ່ນັ້ນ) */}
+        {DISCIPLESHIP_ORANGE_PINS.map((pin) => {
+          const [cx, cy] = bokeoGpsToSvg(pin.lng, pin.lat);
+          const displayName =
+            language === 'lo' ? pin.nameLo : language === 'th' ? pin.nameTh : pin.nameEn;
+
+          return (
+            <g key={pin.id} className="cursor-pointer">
+              <circle cx={cx} cy={cy} r="14" fill="transparent" />
+              <circle
+                cx={cx}
+                cy={cy}
+                r={3.8}
+                fill="#f97316"
+                stroke="#ffffff"
+                strokeWidth={1.2}
+              />
               <title>{displayName}</title>
             </g>
           );
@@ -605,6 +631,31 @@ export const RealBokeoMap: React.FC<RealBokeoMapProps> = ({
           <span className="leading-snug">{compassToast}</span>
         </div>
       )}
+      </div>
+
+      {/* Bottom Legend Note for Red & Orange Pins */}
+      <div className="w-full px-3 sm:px-4 pb-2 pt-1 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-200">
+        <div className="flex items-center gap-2">
+          <span className="w-3 h-3 rounded-full bg-[#dc2626] border-2 border-white dark:border-slate-900 shadow-xs shrink-0 inline-block" />
+          <span>
+            {language === 'lo'
+              ? 'ໝຸດສີແດງ ແມ່ນກຸ່ມຂອງພວກເຮົາ'
+              : language === 'th'
+              ? 'หมุดสีแดง คือกลุ่มของเรา'
+              : 'Red pin: Our groups'}
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="w-3 h-3 rounded-full bg-[#f97316] border-2 border-white dark:border-slate-900 shadow-xs shrink-0 inline-block" />
+          <span>
+            {language === 'lo'
+              ? 'ໝຸດສີສົ້ມ ແມ່ນກຳລັງສ້າງຄົນທີ່ນັ້ນ'
+              : language === 'th'
+              ? 'หมุดสีส้ม คือกำลังสร้างคนที่นั่น'
+              : 'Orange pin: Currently discipling people there'}
+          </span>
+        </div>
+      </div>
     </div>
   );
 };

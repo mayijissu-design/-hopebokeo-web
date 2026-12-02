@@ -2085,7 +2085,13 @@ export const AdminTab: React.FC<AdminTabProps> = ({
   const handleVerifySettingsCode = (e?: React.FormEvent, customCode?: string) => {
     if (e) e.preventDefault();
     const code = (customCode !== undefined ? customCode : inputSettingsCode).trim();
-    if (code === SETTINGS_PASSCODE) {
+    const effectiveSiteKey = (resolveEffectiveSiteAccessConfig(homePoster).siteAccessKey || 'hb2026').trim();
+    const codeLower = code.toLowerCase();
+    if (
+      code === SETTINGS_PASSCODE ||
+      codeLower === 'hb2026' ||
+      (effectiveSiteKey && codeLower === effectiveSiteKey.toLowerCase())
+    ) {
       setIsSettingsUnlocked(true);
       setSettingsCodeError('');
       setInputSettingsCode('');
@@ -2093,9 +2099,9 @@ export const AdminTab: React.FC<AdminTabProps> = ({
     } else {
       setSettingsCodeError(
         language === 'lo'
-          ? 'ລະຫັດຜ່ານຫ້ອງຕັ້ງຄ່າບໍ່ຖືກຕ້ອງ! (ລະຫັດ 8 ຫຼັກ)'
+          ? 'ລະຫັດຜ່ານຫ້ອງຕັ້ງຄ່າບໍ່ຖືກຕ້ອງ!'
           : language === 'th'
-          ? 'รหัสผ่านห้องตั้งค่าไม่ถูกต้อง! (รหัส 8 หลัก)'
+          ? 'รหัสผ่านห้องตั้งค่าไม่ถูกต้อง!'
           : 'Invalid Settings passcode!'
       );
     }

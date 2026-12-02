@@ -465,7 +465,7 @@ function doesPasscodeStrictlyMatch(input: string, expectedKey: string): boolean 
   const cleanInput = (input || '').trim();
   const cleanExpected = (expectedKey || '').trim();
   if (!cleanInput || !cleanExpected) return false;
-  return cleanInput === cleanExpected;
+  return cleanInput.toLowerCase() === cleanExpected.toLowerCase();
 }
 
 interface SiteAccessGateProps {
@@ -524,6 +524,7 @@ export const SiteAccessGate: React.FC<SiteAccessGateProps> = ({
   }, []);
 
   const [isAuthorized, setIsAuthorized] = useState<boolean>(() => {
+    if (accessMode === 'public') return true;
     if (isSearchEngineBot()) return false;
 
     // 1. Entered via the Custom Share Link -> Enter immediately without passcode!
@@ -571,6 +572,10 @@ export const SiteAccessGate: React.FC<SiteAccessGateProps> = ({
   }, []);
 
   useEffect(() => {
+    if (accessMode === 'public') {
+      setIsAuthorized(true);
+      return;
+    }
     if (isSearchEngineBot()) {
       setIsAuthorized(false);
       return;

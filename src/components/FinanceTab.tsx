@@ -63,6 +63,7 @@ import {
   saveFinanceQrMemberToFirestore,
   deleteFinanceQrMemberFromFirestore,
   saveTeamToFirestore,
+  getDeletedFinanceIds,
 } from '../lib/firestore-service';
 import { UnifiedMediaUploader } from './UnifiedMediaUploader';
 import { generateQRCodeDataUrl } from '../utils/qrCode';
@@ -557,17 +558,36 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
         collection(db, 'donations_ledger'),
         (snap) => {
           if (!snap.empty) {
-            const list = snap.docs
+            const deletedIds = getDeletedFinanceIds();
+            const fsList = snap.docs
               .map((d) => ({ id: d.id, ...d.data() } as DonationTransaction))
-              .sort((a, b) =>
+              .filter((d) => d && d.id && !deletedIds.has(String(d.id)));
+            setDonations((prev) => {
+              const map = new Map<string, DonationTransaction>();
+              for (const item of fsList) {
+                map.set(String(item.id), item);
+              }
+              let cachedList: DonationTransaction[] = [];
+              try {
+                const raw = localStorage.getItem('hb_cached_donations');
+                if (raw) cachedList = JSON.parse(raw) || [];
+              } catch {}
+              for (const item of [...cachedList, ...prev]) {
+                if (item && item.id && !deletedIds.has(String(item.id))) {
+                  const existing = map.get(String(item.id));
+                  map.set(String(item.id), existing ? { ...existing, ...item } : item);
+                }
+              }
+              const merged = Array.from(map.values()).sort((a, b) =>
                 String((b as any).createdAt || b.date || '').localeCompare(
                   String((a as any).createdAt || a.date || '')
                 )
               );
-            setDonations(list);
-            try {
-              localStorage.setItem('hb_cached_donations', JSON.stringify(list));
-            } catch {}
+              try {
+                localStorage.setItem('hb_cached_donations', JSON.stringify(merged));
+              } catch {}
+              return merged;
+            });
           }
         },
         () => {}
@@ -577,17 +597,36 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
         collection(db, 'team_distributions'),
         (snap) => {
           if (!snap.empty) {
-            const list = snap.docs
+            const deletedIds = getDeletedFinanceIds();
+            const fsList = snap.docs
               .map((d) => ({ id: d.id, ...d.data() } as TeamDistribution))
-              .sort((a, b) =>
+              .filter((d) => d && d.id && !deletedIds.has(String(d.id)));
+            setDistributions((prev) => {
+              const map = new Map<string, TeamDistribution>();
+              for (const item of fsList) {
+                map.set(String(item.id), item);
+              }
+              let cachedList: TeamDistribution[] = [];
+              try {
+                const raw = localStorage.getItem('hb_cached_distributions');
+                if (raw) cachedList = JSON.parse(raw) || [];
+              } catch {}
+              for (const item of [...cachedList, ...prev]) {
+                if (item && item.id && !deletedIds.has(String(item.id))) {
+                  const existing = map.get(String(item.id));
+                  map.set(String(item.id), existing ? { ...existing, ...item } : item);
+                }
+              }
+              const merged = Array.from(map.values()).sort((a, b) =>
                 String((b as any).createdAt || b.transferDate || '').localeCompare(
                   String((a as any).createdAt || a.transferDate || '')
                 )
               );
-            setDistributions(list);
-            try {
-              localStorage.setItem('hb_cached_distributions', JSON.stringify(list));
-            } catch {}
+              try {
+                localStorage.setItem('hb_cached_distributions', JSON.stringify(merged));
+              } catch {}
+              return merged;
+            });
           }
         },
         () => {}
@@ -1321,7 +1360,8 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
           editingBatchTarget.batchId
         : editingBatchTarget.batchId;
 
-      for (const item of editingBatchTarget.items) {
+      const updatedRecords: TeamDistribution[] = [];
+      for (const item of editingBatchTarget.items || []) {
         const updated: TeamDistribution = {
           ...item,
           batchName: finalName,
@@ -1331,7 +1371,50 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
           period: finalPeriod,
           transferDate: finalDate,
         };
-        await saveTeamDistributionToFirestore(updated);
+        const saved = await saveTeamDistributionToFirestore(updated);
+        updatedRecords.push(saved);
+      }
+
+      // If user also typed a pending recipient & amount in the modal's "Add Recipient" section, save it automatically
+      const pendingAmt = parseFloat(modalNewAmount);
+      if (modalNewRecipient.trim() && !isNaN(pendingAmt) && pendingAmt > 0) {
+        const now = new Date();
+        const nowTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+        const newPendingItem: TeamDistribution = {
+          id: `dist_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
+          period: finalPeriod,
+          batchId: targetBatchId,
+          batchName: finalName,
+          batchRound: parsedMeta.round,
+          batchMonth: parsedMeta.month,
+          recipientName: modalNewRecipient.trim(),
+          amount: pendingAmt,
+          currency,
+          status: 'transferred',
+          transferDate: finalDate,
+          transferTime: editingBatchTarget.transferTime || nowTime,
+          notes: modalNewNotes.trim(),
+          category: 'team',
+          createdAt: now.toISOString(),
+        };
+        const savedNew = await saveTeamDistributionToFirestore(newPendingItem);
+        updatedRecords.push(savedNew);
+        setModalNewRecipient('');
+        setModalNewAmount('');
+        setModalNewNotes('');
+      }
+
+      if (updatedRecords.length > 0) {
+        setDistributions((prev) => {
+          const map = new Map(prev.map((x) => [x.id, x]));
+          updatedRecords.forEach((rec) => map.set(rec.id, rec));
+          return Array.from(map.values());
+        });
+      }
+      setSelectedTeamBatchFilter('all');
+      if (filterMonth !== 'all' || filterYear !== 'all') {
+        setFilterMonth('all');
+        setFilterYear('all');
       }
       await fetchFinance();
       setIsEditBatchModalOpen(false);
@@ -1738,7 +1821,8 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
       createdAt: editingDonation?.createdAt || new Date().toISOString(),
     };
 
-    await saveDonationTransactionToFirestore(payload);
+    const savedDonation = await saveDonationTransactionToFirestore(payload);
+    setDonations((prev) => [savedDonation, ...prev.filter((d) => d.id !== savedDonation.id)]);
 
     if (applyPercentToBatch) {
       const targetBatchKey = payload.batchId;
@@ -1747,16 +1831,25 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
         (it) => it.id !== payload.id && (it.batchId === targetBatchKey || (it.batchRound === targetRound && targetRound !== undefined))
       );
       for (const item of sameBatchItems) {
-        await saveDonationTransactionToFirestore({
+        const updatedItem = await saveDonationTransactionToFirestore({
           ...item,
           deductionPercent: chosenPercent,
         });
+        setDonations((prev) => prev.map((d) => (d.id === updatedItem.id ? updatedItem : d)));
       }
     }
 
     if (updateGlobalPercent) {
       await saveFinanceSettingsToFirestore({ emergencyReservePercent: chosenPercent });
       setEmergencyPercent(chosenPercent);
+    }
+
+    setSelectedKpiBatch('latest');
+    if (filterMonth !== 'all' && filterMonth !== parsedBatch.month) {
+      setFilterMonth('all');
+    }
+    if (filterYear !== 'all' && filterYear !== yStr) {
+      setFilterYear('all');
     }
 
     await fetchFinance();
@@ -1936,14 +2029,18 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
       return;
     }
 
-    const effectiveBatchId = distBatchId || `batch_${Date.now()}`;
+    const effectiveBatchId = distBatchId || `batch_r${distRound}_m${distMonth}_${distYear}`;
     const defaultBatchTitle =
       language === 'lo'
         ? `ຊຸດ ${distRound} ເດືອນ ${parseInt(distMonth, 10)}`
         : `Batch ${distRound} Month ${parseInt(distMonth, 10)}`;
 
     const finalBatchName = distBatchName.trim() || defaultBatchTitle;
-    const finalPeriod = `${distYear}-${distMonth}`;
+    const dateParts = (distDate || '').split('-');
+    const syncedYear = dateParts[0] && dateParts[0].length === 4 ? dateParts[0] : (distYear || '2026');
+    const syncedDay = dateParts[2] || '01';
+    const syncedTransferDate = `${syncedYear}-${distMonth}-${syncedDay}`;
+    const finalPeriod = `${syncedYear}-${distMonth}`;
 
     const payload: TeamDistribution = {
       id: editingDist ? editingDist.id : `dist_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
@@ -1957,14 +2054,27 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
       currency,
       evidenceUrl: distEvidence,
       status: distStatus,
-      transferDate: distDate,
+      transferDate: syncedTransferDate,
       transferTime: distTime,
       notes: distNotes,
       category: 'team',
       createdAt: editingDist?.createdAt || new Date().toISOString(),
     };
 
-    await saveTeamDistributionToFirestore(payload);
+    const savedDist = await saveTeamDistributionToFirestore(payload);
+    setDistributions((prev) => [savedDist, ...prev.filter((d) => d.id !== savedDist.id)]);
+    setSelectedTeamBatchFilter('all');
+    if (filterMonth !== 'all' && filterMonth !== distMonth) {
+      setFilterMonth('all');
+    }
+    if (filterYear !== 'all' && filterYear !== syncedYear) {
+      setFilterYear('all');
+    }
+    setCollapsedTeamBatchIds((prev) => ({
+      ...prev,
+      [savedDist.batchId || effectiveBatchId]: false,
+    }));
+
     await fetchFinance();
     setIsAddDistOpen(false);
     setEditingDist(null);
@@ -2005,7 +2115,12 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
       createdAt: editingEmergency?.createdAt || new Date().toISOString(),
     };
 
-    await saveTeamDistributionToFirestore(payload);
+    const savedEm = await saveTeamDistributionToFirestore(payload);
+    setDistributions((prev) => [savedEm, ...prev.filter((d) => d.id !== savedEm.id)]);
+    if (filterMonth !== 'all' || filterYear !== 'all') {
+      setFilterMonth('all');
+      setFilterYear('all');
+    }
     await fetchFinance();
     setIsAddEmergencyOpen(false);
     setEditingEmergency(null);
@@ -2939,7 +3054,7 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
                   title={language === 'lo' ? 'ເພີ່ມລາຍການໂອນໃຫ້ທີມ' : 'Add Team Transfer'}
                 >
                   <Plus className="w-3 h-3 text-slate-950" />
-                  <span>{language === 'lo' ? '+ ໂອນໃຫ້ທີມ' : '+ Add Transfer'}</span>
+                  <span>{language === 'lo' ? 'ໂອນໃຫ້ທີມ' : 'Add Transfer'}</span>
                 </button>
               </div>
             )}

@@ -45,12 +45,49 @@ export function dmsToDecimal(degrees: number, minutes: number, seconds: number, 
   return dd;
 }
 
+export interface DiscipleshipPin {
+  id: string;
+  lat: number;
+  lng: number;
+  mapUrl: string;
+  nameLo: string;
+  nameEn: string;
+  nameTh: string;
+  districtLo: string;
+  districtEn: string;
+}
+
+export const DISCIPLESHIP_ORANGE_PINS: DiscipleshipPin[] = [
+  {
+    id: 'orange_pin_1',
+    lat: 20.074248,
+    lng: 100.789592,
+    mapUrl: 'https://maps.app.goo.gl/chyUVSS8r3PE9BNz9',
+    nameLo: 'ກຳລັງສ້າງຄົນທີ່ນັ້ນ',
+    nameEn: 'Building / Discipling People',
+    nameTh: 'กำลังสร้างคนที่นั่น',
+    districtLo: 'ຜາອຸດົມ',
+    districtEn: 'Pha Oudom',
+  },
+];
+
+const KNOWN_SHORT_MAP_URLS: Record<string, { lat: number; lng: number }> = {
+  chyUVSS8r3PE9BNz9: { lat: 20.074248, lng: 100.789592 },
+  VGDEbb4id6R1U7W78: { lat: 20.034484, lng: 100.722667 },
+};
+
 /**
  * Robustly parses latitude and longitude from any Google Maps URL, embed tag, query string, or raw coordinates.
  */
 export function parseCoordinatesFromUrl(input: string): ParsedCoordinates | null {
   if (!input || typeof input !== 'string') return null;
   let text = input.trim();
+
+  for (const [shortKey, coords] of Object.entries(KNOWN_SHORT_MAP_URLS)) {
+    if (text.includes(shortKey)) {
+      return { lat: coords.lat, lng: coords.lng, sourceType: 'exact_pin' };
+    }
+  }
 
   // If user pasted an iframe embed code (e.g., <iframe src="https://..."></iframe>)
   const iframeSrcMatch = text.match(/src=["'](https?:\/\/[^"']+)["']/i);
