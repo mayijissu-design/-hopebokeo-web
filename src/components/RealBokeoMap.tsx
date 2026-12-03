@@ -421,24 +421,20 @@ export const RealBokeoMap: React.FC<RealBokeoMapProps> = ({
           );
         })}
 
-        {/* Orange Discipleship Pins (ໝຸດສີສົ້ມ - ກຳລັງສ້າງຄົນທີ່ນັ້ນ) */}
+        {/* Orange Location Pin (ໝຸດສີສົ້ມ) - exact same size as red pins, no extra labels */}
         {DISCIPLESHIP_ORANGE_PINS.map((pin) => {
           const [cx, cy] = bokeoGpsToSvg(pin.lng, pin.lat);
-          const displayName =
-            language === 'lo' ? pin.nameLo : language === 'th' ? pin.nameTh : pin.nameEn;
 
           return (
-            <g key={pin.id} className="cursor-pointer">
-              <circle cx={cx} cy={cy} r="14" fill="transparent" />
+            <g key={pin.id}>
               <circle
                 cx={cx}
                 cy={cy}
-                r={3.8}
+                r={3.4}
                 fill="#f97316"
                 stroke="#ffffff"
                 strokeWidth={1.2}
               />
-              <title>{displayName}</title>
             </g>
           );
         })}
