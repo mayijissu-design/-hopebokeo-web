@@ -282,18 +282,16 @@ export const BokeoInteractiveMap: React.FC<BokeoInteractiveMapProps> = ({
         className: 'custom-leaflet-marker',
         html: `
           <div class="relative flex flex-col items-center group cursor-pointer -translate-x-1/2 -translate-y-full select-none ${pinPulse}">
-            <!-- Pin Header Label Badge (Visible on hover or if selected/origin/dest) -->
-            <div class="px-2 py-0.5 rounded-full text-[10px] font-bold shadow-md border border-white/80 whitespace-nowrap mb-0.5 transition-all pointer-events-none absolute bottom-full z-30 ${
-              isSelected || isOrigin || isDest
-                ? 'opacity-100 scale-100'
-                : 'opacity-0 group-hover:opacity-100 scale-90 group-hover:scale-100'
-            } ${
+            <!-- Pin Header Label Badge (Always visible like all village pins) -->
+            <div class="px-2 py-0.5 rounded-full text-[10px] font-bold shadow-md border border-white/80 whitespace-nowrap mb-0.5 transition-all pointer-events-none absolute bottom-full z-30 opacity-100 scale-100 ${
               isSelected
                 ? 'bg-amber-400 text-slate-950 ring-2 ring-amber-300'
                 : isOrigin
                 ? 'bg-emerald-600 text-white'
                 : isDest
                 ? 'bg-red-600 text-white'
+                : v.pinColor === 'orange'
+                ? 'bg-amber-500 text-white'
                 : 'bg-slate-900/90 text-white dark:bg-white dark:text-slate-900'
             }">
               ${isSelected ? '★ ' : ''}${isOrigin ? 'A: ' : ''}${isDest ? 'B: ' : ''}${villageName}
@@ -341,7 +339,7 @@ export const BokeoInteractiveMap: React.FC<BokeoInteractiveMapProps> = ({
       markersLayer.addLayer(marker);
     });
 
-    // Plot Discipleship Orange Pins (ໝຸດສີສົ້ມ) - only location pin, no text labels
+    // Plot Discipleship Orange Pins (ໝຸດສີສົ້ມ - ບ້ານ Nakong ພ້ອມປ້າຍສີສົ້ມເຫຼືອງ)
     DISCIPLESHIP_ORANGE_PINS.forEach((pin) => {
       if (
         selectedDistrict !== 'all' &&
@@ -354,15 +352,25 @@ export const BokeoInteractiveMap: React.FC<BokeoInteractiveMapProps> = ({
       const isSelected = selectedChurch === pin.id;
       boundsPoints.push([pin.lat, pin.lng]);
 
+      const labelText =
+        language === 'lo' ? pin.nameLo : language === 'th' ? pin.nameTh : pin.nameEn;
+
       const orangeIcon = L.divIcon({
         className: 'custom-leaflet-marker',
         html: `
           <div class="relative flex flex-col items-center group cursor-pointer -translate-x-1/2 -translate-y-full select-none ${
             isSelected ? 'animate-pulse' : ''
           }">
+            <div class="px-2 py-0.5 rounded-full text-[10px] font-bold shadow-md border border-white/80 whitespace-nowrap mb-0.5 transition-all pointer-events-none absolute bottom-full z-30 opacity-100 scale-100 ${
+              isSelected
+                ? 'bg-amber-400 text-slate-950 ring-2 ring-amber-300'
+                : 'bg-amber-500 text-white'
+            }">
+              ${isSelected ? '★ ' : ''}${labelText}
+            </div>
             <div class="relative flex items-center justify-center transition-transform group-hover:scale-115 drop-shadow-md">
               <svg width="14" height="20" viewBox="0 0 14 20" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <path d="M7 19.5C7 19.5 12.5 13 12.5 7.5C12.5 4.19 10.04 1.5 7 1.5C3.96 1.5 1.5 4.19 1.5 7.5C1.5 13 7 19.5 7 19.5Z" fill="#f97316" stroke="#ffffff" stroke-width="1.4"/>
+                <path d="M7 19.5C7 19.5 12.5 13 12.5 7.5C12.5 4.19 10.04 1.5 7 1.5C3.96 1.5 1.5 4.19 1.5 7.5C1.5 13 7 19.5 7 19.5Z" fill="#f59e0b" stroke="#ffffff" stroke-width="1.4"/>
                 <circle cx="7" cy="7.5" r="2.3" fill="#ffffff"/>
               </svg>
             </div>
