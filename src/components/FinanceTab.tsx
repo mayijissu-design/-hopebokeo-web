@@ -553,6 +553,21 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
     let unsubQrMembers: (() => void) | undefined;
     let unsubFinanceSettings: (() => void) | undefined;
 
+    const pickNewerRecord = <T extends Record<string, any>>(base: T | undefined, incoming: T): T => {
+      if (!base) return incoming;
+      const baseTime = String(base.updatedAt || base.createdAt || '');
+      const incTime = String(incoming.updatedAt || incoming.createdAt || '');
+      const newer = incTime >= baseTime ? { ...base, ...incoming } : { ...incoming, ...base };
+      if (typeof newer.evidenceUrl === 'string' && newer.evidenceUrl.startsWith('/uploads/')) {
+        if (typeof incoming.evidenceUrl === 'string' && incoming.evidenceUrl.startsWith('data:image/')) {
+          (newer as any).evidenceUrl = incoming.evidenceUrl;
+        } else if (typeof base.evidenceUrl === 'string' && base.evidenceUrl.startsWith('data:image/')) {
+          (newer as any).evidenceUrl = base.evidenceUrl;
+        }
+      }
+      return newer;
+    };
+
     try {
       unsubDonations = onSnapshot(
         collection(db, 'donations_ledger'),
@@ -564,18 +579,15 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
               .filter((d) => d && d.id && !deletedIds.has(String(d.id)));
             setDonations((prev) => {
               const map = new Map<string, DonationTransaction>();
-              for (const item of fsList) {
-                map.set(String(item.id), item);
-              }
               let cachedList: DonationTransaction[] = [];
               try {
                 const raw = localStorage.getItem('hb_cached_donations');
                 if (raw) cachedList = JSON.parse(raw) || [];
               } catch {}
-              for (const item of [...cachedList, ...prev]) {
+              for (const item of [...prev, ...cachedList, ...fsList]) {
                 if (item && item.id && !deletedIds.has(String(item.id))) {
                   const existing = map.get(String(item.id));
-                  map.set(String(item.id), existing ? { ...existing, ...item } : item);
+                  map.set(String(item.id), pickNewerRecord(existing, item));
                 }
               }
               const merged = Array.from(map.values()).sort((a, b) =>
@@ -603,18 +615,15 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
               .filter((d) => d && d.id && !deletedIds.has(String(d.id)));
             setDistributions((prev) => {
               const map = new Map<string, TeamDistribution>();
-              for (const item of fsList) {
-                map.set(String(item.id), item);
-              }
               let cachedList: TeamDistribution[] = [];
               try {
                 const raw = localStorage.getItem('hb_cached_distributions');
                 if (raw) cachedList = JSON.parse(raw) || [];
               } catch {}
-              for (const item of [...cachedList, ...prev]) {
+              for (const item of [...prev, ...cachedList, ...fsList]) {
                 if (item && item.id && !deletedIds.has(String(item.id))) {
                   const existing = map.get(String(item.id));
-                  map.set(String(item.id), existing ? { ...existing, ...item } : item);
+                  map.set(String(item.id), pickNewerRecord(existing, item));
                 }
               }
               const merged = Array.from(map.values()).sort((a, b) =>
@@ -994,11 +1003,83 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
       return false;
     };
 
+    // Sort donation batches chronologically (oldest to newest) to match emergency transfers
+    // to whichever donation batch was active when the emergency transfer occurred
+    const chronologicalDonationBatches = [...groupedDonationBatches]
+      .map((b) => {
+        const earliestCreatedAt = b.donations.reduce((minStr, don) => {
+          const c = don.createdAt || '';
+          if (!c) return minStr;
+          return !minStr || c < minStr ? c : minStr;
+        }, '');
+        return {
+          ...b,
+          earliestCreatedAt,
+        };
+      })
+      .sort((a, b) => {
+        if (a.earliestCreatedAt && b.earliestCreatedAt && a.earliestCreatedAt !== b.earliestCreatedAt) {
+          return a.earliestCreatedAt.localeCompare(b.earliestCreatedAt);
+        }
+        if (a.date !== b.date) return a.date.localeCompare(b.date);
+        return a.batchRound - b.batchRound;
+      });
+
+    const isEmergencyInActiveBatch = (d: TeamDistribution) => {
+      if (isSingleBatchMode) return true;
+
+      // 1. Explicit link to a donation batch key
+      const explicitDonKey = (d as any).donationBatchKey;
+      if (explicitDonKey && groupedDonationBatches.some((b) => b.batchKey === explicitDonKey)) {
+        return explicitDonKey === activeKpiBatch.batchKey;
+      }
+
+      // 2. Direct batchId or batchName match with a donation batch
+      const directMatchBatch = groupedDonationBatches.find(
+        (b) =>
+          (d.batchId && (d.batchId === b.batchKey || d.batchId === b.batchName)) ||
+          (d.batchName && b.batchName && d.batchName.trim().toLowerCase() === b.batchName.trim().toLowerCase())
+      );
+      if (directMatchBatch) {
+        return directMatchBatch.batchKey === activeKpiBatch.batchKey;
+      }
+
+      // 3. Chronological match by createdAt: assign emergency transfer to the latest donation batch
+      // that was created at or before this emergency transfer
+      if (d.createdAt) {
+        let matchedBatch = chronologicalDonationBatches[0];
+        for (const b of chronologicalDonationBatches) {
+          if (b.earliestCreatedAt && b.earliestCreatedAt <= d.createdAt) {
+            matchedBatch = b;
+          }
+        }
+        if (matchedBatch) {
+          return matchedBatch.batchKey === activeKpiBatch.batchKey;
+        }
+      }
+
+      // 4. Fallback chronological match by transferDate vs batch date
+      if (d.transferDate) {
+        let matchedBatch = chronologicalDonationBatches[0];
+        for (const b of chronologicalDonationBatches) {
+          if (b.date && b.date <= d.transferDate) {
+            matchedBatch = b;
+          }
+        }
+        if (matchedBatch) {
+          return matchedBatch.batchKey === activeKpiBatch.batchKey;
+        }
+      }
+
+      // 5. Default to latest batch
+      return latestDonationBatch ? latestDonationBatch.batchKey === activeKpiBatch.batchKey : true;
+    };
+
     // Match team distributions that belong specifically to this batch
     const matchedTeam = teamDistributionsAll.filter(isDistributionInActiveBatch);
 
     // Match emergency distributions that belong specifically to this batch
-    const matchedEmergency = emergencyDistributionsAll.filter(isDistributionInActiveBatch);
+    const matchedEmergency = emergencyDistributionsAll.filter(isEmergencyInActiveBatch);
 
     const teamAmt = matchedTeam.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
     const emAmt = matchedEmergency.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
@@ -1008,7 +1089,7 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
       emergencyTransferred: emAmt,
       totalTransferred: teamAmt + emAmt,
     };
-  }, [activeKpiBatch, teamDistributionsAll, emergencyDistributionsAll, totalTeamTransferred, totalEmergencyTransferred, totalTransferred, groupedDonationBatches]);
+  }, [activeKpiBatch, latestDonationBatch, teamDistributionsAll, emergencyDistributionsAll, totalTeamTransferred, totalEmergencyTransferred, totalTransferred, groupedDonationBatches]);
 
   // KPI Display Figures for the New / Active Batch:
   // 1. Total Balance for Active Batch (ຕົວເລກເງິນຊຸດໃໝ່)
@@ -1806,6 +1887,21 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
 
     const finalBatchName = donationBatchName.trim() || (language === 'lo' ? parsedBatch.labelLao : parsedBatch.labelEn);
 
+    // Ensure evidence slip is stored as Base64 data URL if a blob/local reference was passed
+    let finalDonationEvidence = (donationEvidence || '').trim();
+    if (finalDonationEvidence.startsWith('blob:')) {
+      try {
+        const resp = await fetch(finalDonationEvidence);
+        const blob = await resp.blob();
+        finalDonationEvidence = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = (ev) => resolve((ev.target?.result as string) || '');
+          reader.onerror = () => resolve('');
+          reader.readAsDataURL(blob);
+        });
+      } catch {}
+    }
+
     const payload: DonationTransaction = {
       id: editingDonation ? editingDonation.id : `don_${Date.now()}`,
       date: donationDate,
@@ -1813,7 +1909,7 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
       amount: amt,
       currency,
       deductionPercent: chosenPercent,
-      evidenceUrl: donationEvidence,
+      evidenceUrl: finalDonationEvidence,
       batchId: donationBatchId || `batch_r${parsedBatch.round}_m${parsedBatch.month}_${yStr}`,
       batchName: finalBatchName,
       batchRound: parsedBatch.round,
@@ -1823,6 +1919,9 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
 
     const savedDonation = await saveDonationTransactionToFirestore(payload);
     setDonations((prev) => [savedDonation, ...prev.filter((d) => d.id !== savedDonation.id)]);
+    if (selectedInflowDetail && selectedInflowDetail.id === savedDonation.id) {
+      setSelectedInflowDetail(savedDonation);
+    }
 
     if (applyPercentToBatch) {
       const targetBatchKey = payload.batchId;
@@ -2042,6 +2141,21 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
     const syncedTransferDate = `${syncedYear}-${distMonth}-${syncedDay}`;
     const finalPeriod = `${syncedYear}-${distMonth}`;
 
+    // Ensure evidence slip is stored as Base64 data URL (compatible with Netlify & Firestore)
+    let finalDistEvidence = (distEvidence || '').trim();
+    if (finalDistEvidence.startsWith('blob:')) {
+      try {
+        const resp = await fetch(finalDistEvidence);
+        const blob = await resp.blob();
+        finalDistEvidence = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = (ev) => resolve((ev.target?.result as string) || '');
+          reader.onerror = () => resolve('');
+          reader.readAsDataURL(blob);
+        });
+      } catch {}
+    }
+
     const payload: TeamDistribution = {
       id: editingDist ? editingDist.id : `dist_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
       period: finalPeriod,
@@ -2052,7 +2166,7 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
       recipientName: distRecipient,
       amount: amt,
       currency,
-      evidenceUrl: distEvidence,
+      evidenceUrl: finalDistEvidence,
       status: distStatus,
       transferDate: syncedTransferDate,
       transferTime: distTime,
@@ -2063,6 +2177,9 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
 
     const savedDist = await saveTeamDistributionToFirestore(payload);
     setDistributions((prev) => [savedDist, ...prev.filter((d) => d.id !== savedDist.id)]);
+    if (selectedDistDetail && selectedDistDetail.id === savedDist.id) {
+      setSelectedDistDetail(savedDist);
+    }
     setSelectedTeamBatchFilter('all');
     if (filterMonth !== 'all' && filterMonth !== distMonth) {
       setFilterMonth('all');
@@ -2097,6 +2214,20 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
       return;
     }
 
+    let finalEmEvidence = (emEvidence || '').trim();
+    if (finalEmEvidence.startsWith('blob:')) {
+      try {
+        const resp = await fetch(finalEmEvidence);
+        const blob = await resp.blob();
+        finalEmEvidence = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = (ev) => resolve((ev.target?.result as string) || '');
+          reader.onerror = () => resolve('');
+          reader.readAsDataURL(blob);
+        });
+      } catch {}
+    }
+
     const effectiveBatchId = emBatchId || `em_batch_${Date.now()}`;
     const payload: TeamDistribution = {
       id: editingEmergency ? editingEmergency.id : `em_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
@@ -2106,7 +2237,7 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
       recipientName: emRecipient.trim(),
       amount: amt,
       currency,
-      evidenceUrl: emEvidence,
+      evidenceUrl: finalEmEvidence,
       status: emStatus,
       transferDate: emDate,
       transferTime: emTime,
@@ -2117,6 +2248,9 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
 
     const savedEm = await saveTeamDistributionToFirestore(payload);
     setDistributions((prev) => [savedEm, ...prev.filter((d) => d.id !== savedEm.id)]);
+    if (selectedDistDetail && selectedDistDetail.id === savedEm.id) {
+      setSelectedDistDetail(savedEm);
+    }
     if (filterMonth !== 'all' || filterYear !== 'all') {
       setFilterMonth('all');
       setFilterYear('all');
@@ -3403,9 +3537,19 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
+                                    const meta = parseBatchMeta({
+                                      batchName: d.batchName,
+                                      batchRound: d.batchRound,
+                                      batchMonth: d.batchMonth,
+                                      transferDate: d.transferDate,
+                                      period: d.period,
+                                    });
                                     setEditingDist(d);
                                     setDistBatchId(d.batchId || '');
-                                    setDistBatchName(d.batchName || (language === 'lo' ? 'ງວດທີ 1' : 'Batch #1'));
+                                    setDistBatchName(d.batchName || (language === 'lo' ? meta.labelLao : meta.labelEn));
+                                    setDistRound(meta.round);
+                                    setDistMonth(meta.month);
+                                    setDistYear(meta.year);
                                     setDistRecipient(d.recipientName);
                                     setDistAmount(String(d.amount));
                                     setDistDate(d.transferDate || new Date().toISOString().split('T')[0]);
@@ -3716,8 +3860,11 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
                   value={donationEvidence}
                   onChange={setDonationEvidence}
                   language={language}
+                  returnBase64DataUrl={true}
+                  maxDimension={1400}
+                  maxStringLength={220000}
                   label=""
-                  placeholder={language === 'lo' ? 'ວ່າງລິ້ງຮູບສະລິບ ຫຼື ເລືອກຮູບຈາກເຄື່ອງ...' : 'Paste slip image URL or choose file...'}
+                  placeholder={language === 'lo' ? 'ວາງລິ້ງຮູບສະລິບ ຫຼື ເລືອກຮູບຈາກເຄື່ອງ...' : 'Paste slip image URL or choose file...'}
                 />
               </div>
 
@@ -4449,8 +4596,11 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
                   value={distEvidence}
                   onChange={setDistEvidence}
                   language={language}
+                  returnBase64DataUrl={true}
+                  maxDimension={1400}
+                  maxStringLength={220000}
                   label=""
-                  placeholder={language === 'lo' ? 'ວ່າງລິ້ງຮູບສະລິບ ຫຼື ເລືອກຮູບຈາກເຄື່ອງ...' : 'Paste slip image URL or choose file...'}
+                  placeholder={language === 'lo' ? 'ວາງລິ້ງຮູບສະລິບ ຫຼື ເລືອກຮູບຈາກເຄື່ອງ...' : 'Paste slip image URL or choose file...'}
                 />
               </div>
 
@@ -4639,8 +4789,11 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
                   value={emEvidence}
                   onChange={setEmEvidence}
                   language={language}
+                  returnBase64DataUrl={true}
+                  maxDimension={1400}
+                  maxStringLength={220000}
                   label=""
-                  placeholder={language === 'lo' ? 'ວ່າງລິ້ງຮູບສະລິບ ຫຼື ເລືອກຮູບຈາກເຄື່ອງ...' : 'Paste slip image URL or choose file...'}
+                  placeholder={language === 'lo' ? 'ວາງລິ້ງຮູບສະລິບ ຫຼື ເລືອກຮູບຈາກເຄື່ອງ...' : 'Paste slip image URL or choose file...'}
                 />
               </div>
 
@@ -5270,9 +5423,19 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
                             setEmNotes(distToEdit.notes || '');
                             setIsAddEmergencyOpen(true);
                           } else {
+                            const meta = parseBatchMeta({
+                              batchName: distToEdit.batchName,
+                              batchRound: distToEdit.batchRound,
+                              batchMonth: distToEdit.batchMonth,
+                              transferDate: distToEdit.transferDate,
+                              period: distToEdit.period,
+                            });
                             setEditingDist(distToEdit);
                             setDistBatchId(distToEdit.batchId || '');
-                            setDistBatchName(distToEdit.batchName || (language === 'lo' ? 'ງວດທີ 1' : 'Batch #1'));
+                            setDistBatchName(distToEdit.batchName || (language === 'lo' ? meta.labelLao : meta.labelEn));
+                            setDistRound(meta.round);
+                            setDistMonth(meta.month);
+                            setDistYear(meta.year);
                             setDistRecipient(distToEdit.recipientName);
                             setDistAmount(String(distToEdit.amount));
                             setDistDate(distToEdit.transferDate || new Date().toISOString().split('T')[0]);

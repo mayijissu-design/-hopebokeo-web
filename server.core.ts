@@ -1038,7 +1038,13 @@ app.post('/api/save-donation', async (req, res) => {
     return res.status(400).json({ success: false, message: 'Invalid donation record' });
   }
   try {
+    const rawEvidence = typeof item.evidenceUrl === 'string' && item.evidenceUrl.startsWith('data:image/')
+      ? item.evidenceUrl
+      : null;
     item = processBase64ImagesInObject(item, 'donation_slip');
+    if (rawEvidence) {
+      item.evidenceUrl = rawEvidence;
+    }
     const ledger = readFinanceLedger();
     const idx = ledger.donations.findIndex((d: any) => d.id === item.id);
     if (idx >= 0) {
@@ -1081,7 +1087,13 @@ app.post('/api/save-distribution', async (req, res) => {
     return res.status(400).json({ success: false, message: 'Invalid distribution record' });
   }
   try {
+    const rawEvidence = typeof item.evidenceUrl === 'string' && item.evidenceUrl.startsWith('data:image/')
+      ? item.evidenceUrl
+      : null;
     item = processBase64ImagesInObject(item, 'dist_slip');
+    if (rawEvidence) {
+      item.evidenceUrl = rawEvidence;
+    }
     const ledger = readFinanceLedger();
     const idx = ledger.distributions.findIndex((d: any) => d.id === item.id);
     if (idx >= 0) {

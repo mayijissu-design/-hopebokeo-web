@@ -19,6 +19,7 @@ export interface UnifiedMediaUploaderProps {
   preserveTransparency?: boolean;
   maxDimension?: number;
   maxStringLength?: number;
+  returnBase64DataUrl?: boolean;
   disabled?: boolean;
   className?: string;
 }
@@ -34,6 +35,7 @@ export const UnifiedMediaUploader: React.FC<UnifiedMediaUploaderProps> = ({
   preserveTransparency = false,
   maxDimension = 1920,
   maxStringLength = 260000,
+  returnBase64DataUrl = false,
   disabled = false,
   className = "",
 }) => {
@@ -84,6 +86,35 @@ export const UnifiedMediaUploader: React.FC<UnifiedMediaUploaderProps> = ({
     try {
       setIsUploading(true);
       setUploadError(null);
+
+      // When returnBase64DataUrl is enabled (e.g. Finance Evidence Slips), directly convert & compress
+      // the image to a self-contained Base64 data:image/... URL so it persists directly in the Firestore
+      // document and works 100% on Netlify / Vercel / static hosting without /uploads/ 404s.
+      if (returnBase64DataUrl) {
+        const compressedBase64 = await compressImageFile(
+          file,
+          maxDimension || 1400,
+          0.84,
+          maxStringLength || 220000,
+          preserveTransparency
+        );
+        if (compressedBase64 && compressedBase64.startsWith("data:")) {
+          setPreviewSrc(compressedBase64);
+          onChange(compressedBase64);
+          return;
+        }
+        const rawDataUrl = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = (ev) => resolve((ev.target?.result as string) || "");
+          reader.onerror = () => resolve("");
+          reader.readAsDataURL(file);
+        });
+        if (rawDataUrl) {
+          setPreviewSrc(rawDataUrl);
+          onChange(rawDataUrl);
+          return;
+        }
+      }
 
       const uploadPromise = uploadFileDirectly(file, {
         maxDimension,

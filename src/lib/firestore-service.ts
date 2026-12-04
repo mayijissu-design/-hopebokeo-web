@@ -680,26 +680,47 @@ export async function loadFinanceData() {
 
   // Merge all sources (Firestore + Disk API + Local Cache) so newly created batches/transfers
   // in localStorage or Disk API are NEVER wiped out when Firestore write quota is exceeded!
+  const mergeRecordPair = (base: any, incoming: any) => {
+    if (!base) return incoming;
+    if (!incoming) return base;
+    const baseTime = String(base.updatedAt || base.createdAt || '');
+    const incTime = String(incoming.updatedAt || incoming.createdAt || '');
+    const newer = incTime >= baseTime ? { ...base, ...incoming } : { ...incoming, ...base };
+    // If either has a portable Base64 data:image/ slip and the other has a non-portable /uploads/ path
+    // (and neither was explicitly cleared in the newer update), prefer the Base64 data URL.
+    if (
+      typeof newer.evidenceUrl === 'string' &&
+      newer.evidenceUrl.startsWith('/uploads/')
+    ) {
+      if (typeof incoming.evidenceUrl === 'string' && incoming.evidenceUrl.startsWith('data:image/')) {
+        newer.evidenceUrl = incoming.evidenceUrl;
+      } else if (typeof base.evidenceUrl === 'string' && base.evidenceUrl.startsWith('data:image/')) {
+        newer.evidenceUrl = base.evidenceUrl;
+      }
+    }
+    return newer;
+  };
+
   const mergeAllSources = (fsList: any[], apiList: any[], cacheList: any[]) => {
     const map = new Map<string, any>();
-    // Base: Firestore records
-    for (const item of fsList) {
+    // 1. Backend API ledger records
+    for (const item of apiList) {
       if (item && item.id && !deletedIds.has(String(item.id))) {
         map.set(String(item.id), item);
       }
     }
-    // Next: Local cached records (includes optimistic / offline saves)
+    // 2. Local cached records (includes optimistic / offline saves)
     for (const item of cacheList) {
       if (item && item.id && !deletedIds.has(String(item.id))) {
         const existing = map.get(String(item.id));
-        map.set(String(item.id), existing ? { ...existing, ...item } : item);
+        map.set(String(item.id), mergeRecordPair(existing, item));
       }
     }
-    // Highest priority for clean server URLs: Backend API ledger records
-    for (const item of apiList) {
+    // 3. Firestore records (cloud source of truth across devices & Netlify)
+    for (const item of fsList) {
       if (item && item.id && !deletedIds.has(String(item.id))) {
         const existing = map.get(String(item.id));
-        map.set(String(item.id), existing ? { ...existing, ...item } : item);
+        map.set(String(item.id), mergeRecordPair(existing, item));
       }
     }
     return Array.from(map.values()).sort((a, b) =>
@@ -760,7 +781,12 @@ export async function saveFinanceSettingsToFirestore(settings: { emergencyReserv
 
 export async function saveDonationTransactionToFirestore(item: any) {
   const docId = item.id || `don_${Date.now()}`;
-  let payload = { ...item, id: docId };
+  const nowIso = new Date().toISOString();
+  const rawBase64Evidence =
+    typeof item.evidenceUrl === 'string' && item.evidenceUrl.startsWith('data:image/')
+      ? item.evidenceUrl
+      : null;
+  let payload = { ...item, id: docId, updatedAt: nowIso };
   unmarkDeletedFinanceId(docId);
 
   const updateLocalDonationsCache = (record: any) => {
@@ -794,7 +820,12 @@ export async function saveDonationTransactionToFirestore(item: any) {
     if (res.ok) {
       const json = await res.json();
       if (json.success && json.donation) {
-        payload = { ...payload, ...json.donation };
+        payload = {
+          ...payload,
+          ...json.donation,
+          updatedAt: nowIso,
+          ...(rawBase64Evidence ? { evidenceUrl: rawBase64Evidence } : {}),
+        };
         updateLocalDonationsCache(payload);
       }
     }
@@ -838,7 +869,12 @@ export async function deleteDonationTransactionFromFirestore(id: string) {
 
 export async function saveTeamDistributionToFirestore(item: any) {
   const docId = item.id || `dist_${Date.now()}`;
-  let payload = { ...item, id: docId };
+  const nowIso = new Date().toISOString();
+  const rawBase64Evidence =
+    typeof item.evidenceUrl === 'string' && item.evidenceUrl.startsWith('data:image/')
+      ? item.evidenceUrl
+      : null;
+  let payload = { ...item, id: docId, updatedAt: nowIso };
   unmarkDeletedFinanceId(docId);
 
   const updateLocalDistributionsCache = (record: any) => {
@@ -872,7 +908,12 @@ export async function saveTeamDistributionToFirestore(item: any) {
     if (res.ok) {
       const json = await res.json();
       if (json.success && json.distribution) {
-        payload = { ...payload, ...json.distribution };
+        payload = {
+          ...payload,
+          ...json.distribution,
+          updatedAt: nowIso,
+          ...(rawBase64Evidence ? { evidenceUrl: rawBase64Evidence } : {}),
+        };
         updateLocalDistributionsCache(payload);
       }
     }
