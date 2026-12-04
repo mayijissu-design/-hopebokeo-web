@@ -2215,6 +2215,18 @@ async function startServer() {
 
     if (hasDist) {
       console.log('Serving pre-compiled production build from dist/');
+      app.use((req, res, next) => {
+        if (
+          req.path === '/' ||
+          req.path.endsWith('.html') ||
+          req.path.endsWith('sw.js') ||
+          req.path.endsWith('registerSW.js') ||
+          req.path.endsWith('manifest.webmanifest')
+        ) {
+          res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        }
+        next();
+      });
       app.use('/assets', express.static(path.join(distPath, 'assets'), { maxAge: '1h' }));
       app.use(express.static(distPath));
 
@@ -2229,6 +2241,7 @@ async function startServer() {
         }
         const indexPath = path.join(distPath, 'index.html');
         if (fs.existsSync(indexPath)) {
+          res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
           return res.sendFile(indexPath);
         }
         res.status(200).send('<!DOCTYPE html><html><head><title>Hope Bokeo</title></head><body><div id="root">Hope Bokeo is starting up...</div></body></html>');

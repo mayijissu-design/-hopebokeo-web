@@ -1028,7 +1028,7 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
     const isEmergencyInActiveBatch = (d: TeamDistribution) => {
       if (isSingleBatchMode) return true;
 
-      // 1. Explicit link to a donation batch key
+      // 1. Explicit link to a donation batch key (saved when creating/editing an emergency transfer)
       const explicitDonKey = (d as any).donationBatchKey;
       if (explicitDonKey && groupedDonationBatches.some((b) => b.batchKey === explicitDonKey)) {
         return explicitDonKey === activeKpiBatch.batchKey;
@@ -1044,34 +1044,20 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
         return directMatchBatch.batchKey === activeKpiBatch.batchKey;
       }
 
-      // 3. Chronological match by createdAt: assign emergency transfer to the latest donation batch
-      // that was created at or before this emergency transfer
-      if (d.createdAt) {
-        let matchedBatch = chronologicalDonationBatches[0];
-        for (const b of chronologicalDonationBatches) {
-          if (b.earliestCreatedAt && b.earliestCreatedAt <= d.createdAt) {
-            matchedBatch = b;
-          }
-        }
-        if (matchedBatch) {
-          return matchedBatch.batchKey === activeKpiBatch.batchKey;
-        }
+      // 3. Historical Emergency #1 ("Mr Oudomphone", 1,000,000 ₭ on 2026-10-27) belongs to Batch 3 (Month 10)
+      const isHistoricalEmergency1 =
+        d.id === 'em_1793110507961_8j9h' ||
+        d.batchId === 'em_batch_1793110507961' ||
+        (d.batchName?.trim().toLowerCase() === 'emergency #1' && Number(d.amount) === 1000000);
+      if (isHistoricalEmergency1) {
+        const batch3 =
+          groupedDonationBatches.find((b) => b.batchKey === 'batch_r3_m10_2026' || b.batchRound === 3) ||
+          chronologicalDonationBatches[0];
+        return batch3 ? batch3.batchKey === activeKpiBatch.batchKey : false;
       }
 
-      // 4. Fallback chronological match by transferDate vs batch date
-      if (d.transferDate) {
-        let matchedBatch = chronologicalDonationBatches[0];
-        for (const b of chronologicalDonationBatches) {
-          if (b.date && b.date <= d.transferDate) {
-            matchedBatch = b;
-          }
-        }
-        if (matchedBatch) {
-          return matchedBatch.batchKey === activeKpiBatch.batchKey;
-        }
-      }
-
-      // 5. Default to latest batch
+      // 4. All subsequent / current emergency transfers (e.g. Emergency #2 "Motorcycle release fee" 200,000 ₭
+      // and any newly recorded emergency transfers) deduct from the latest donation batch
       return latestDonationBatch ? latestDonationBatch.batchKey === activeKpiBatch.batchKey : true;
     };
 
@@ -2229,6 +2215,11 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
     }
 
     const effectiveBatchId = emBatchId || `em_batch_${Date.now()}`;
+    const targetDonationBatchKey =
+      (editingEmergency as any)?.donationBatchKey ||
+      activeKpiBatch?.batchKey ||
+      latestDonationBatch?.batchKey ||
+      '';
     const payload: TeamDistribution = {
       id: editingEmergency ? editingEmergency.id : `em_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
       period: `${emDate.split('-')[0]}-${emDate.split('-')[1]}`,
@@ -2244,7 +2235,8 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
       notes: emNotes,
       category: 'emergency',
       createdAt: editingEmergency?.createdAt || new Date().toISOString(),
-    };
+      ...(targetDonationBatchKey ? { donationBatchKey: targetDonationBatchKey } : {}),
+    } as TeamDistribution;
 
     const savedEm = await saveTeamDistributionToFirestore(payload);
     setDistributions((prev) => [savedEm, ...prev.filter((d) => d.id !== savedEm.id)]);
