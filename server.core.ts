@@ -239,26 +239,6 @@ app.get('/uploads/:filename', async (req, res, next) => {
       } catch (err) {
         markFirestoreQuotaExceeded(err);
       }
-
-      if (filename.toLowerCase().endsWith('.pdf')) {
-        // Check Firestore uploaded_files for any valid non-empty PDF
-        try {
-          const snap = await getDocs(collection(db, 'uploaded_files'));
-          for (const d of snap.docs) {
-            const dData = d.data();
-            if (dData.filename?.toLowerCase().endsWith('.pdf') && dData.size > 2000 && dData.data) {
-              const buf = Buffer.from(dData.data, 'base64');
-              try {
-                fs.writeFileSync(publicPath, buf);
-              } catch {}
-              res.setHeader('Content-Type', 'application/pdf');
-              return res.send(buf);
-            }
-          }
-        } catch (e) {
-          markFirestoreQuotaExceeded(e);
-        }
-      }
     }
 
     next();
@@ -358,6 +338,9 @@ function extractBase64DocToUpload(urlOrBase64: string, prefix = 'doc'): string {
 function processBase64ImagesInObject(obj: any, keyHint = 'asset'): any {
   if (!obj) return obj;
   if (typeof obj === 'string') {
+    if (keyHint === 'evidenceUrl' && obj.startsWith('data:image/') && obj.length <= 350000) {
+      return obj;
+    }
     if (obj.startsWith('data:image/') || obj.startsWith('data:application/pdf')) {
       return extractBase64DocToUpload(obj, keyHint);
     }
