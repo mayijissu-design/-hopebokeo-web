@@ -18,6 +18,7 @@ export interface UnifiedMediaUploaderProps {
   acceptTypes?: string;
   preserveTransparency?: boolean;
   maxDimension?: number;
+  initialQuality?: number;
   maxStringLength?: number;
   returnBase64DataUrl?: boolean;
   disabled?: boolean;
@@ -33,12 +34,17 @@ export const UnifiedMediaUploader: React.FC<UnifiedMediaUploaderProps> = ({
   fileType = "image",
   acceptTypes,
   preserveTransparency = false,
-  maxDimension = 1920,
-  maxStringLength = 260000,
+  maxDimension,
+  initialQuality,
+  maxStringLength,
   returnBase64DataUrl = false,
   disabled = false,
   className = "",
 }) => {
+  const effectiveMaxDimension = maxDimension ?? (returnBase64DataUrl ? 800 : 1200);
+  const effectiveInitialQuality = initialQuality ?? (returnBase64DataUrl ? 0.6 : 0.78);
+  const effectiveMaxStringLength = maxStringLength ?? (returnBase64DataUrl ? 120000 : 220000);
+
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [previewSrc, setPreviewSrc] = useState<string>(() =>
@@ -88,14 +94,14 @@ export const UnifiedMediaUploader: React.FC<UnifiedMediaUploaderProps> = ({
       setUploadError(null);
 
       // When returnBase64DataUrl is enabled (e.g. Finance Evidence Slips), directly convert & compress
-      // the image to a self-contained Base64 data:image/... URL so it persists directly in the Firestore
-      // document and works 100% on Netlify / Vercel / static hosting without /uploads/ 404s.
+      // the image to width <= 800px, JPEG quality 0.6, < 100KB (~120,000 base64 chars) so it saves
+      // directly into Firebase Firestore without using Server Disk.
       if (returnBase64DataUrl) {
         const compressedBase64 = await compressImageFile(
           file,
-          maxDimension || 1400,
-          0.84,
-          maxStringLength || 220000,
+          effectiveMaxDimension,
+          effectiveInitialQuality,
+          effectiveMaxStringLength,
           preserveTransparency
         );
         if (compressedBase64 && compressedBase64.startsWith("data:")) {
@@ -103,74 +109,34 @@ export const UnifiedMediaUploader: React.FC<UnifiedMediaUploaderProps> = ({
           onChange(compressedBase64);
           return;
         }
-        const rawDataUrl = await new Promise<string>((resolve) => {
-          const reader = new FileReader();
-          reader.onload = (ev) => resolve((ev.target?.result as string) || "");
-          reader.onerror = () => resolve("");
-          reader.readAsDataURL(file);
-        });
-        if (rawDataUrl) {
-          setPreviewSrc(rawDataUrl);
-          onChange(rawDataUrl);
-          return;
-        }
+        throw new Error(
+          language === "lo"
+            ? "ບໍ່ສາມາດບີບອັດຮູບພາບນີ້ໄດ້ ກະລຸນາເລືອກໄຟລ໌ຮູບ JPG ຫຼື PNG"
+            : "Could not compress this image file. Please select a valid JPG or PNG."
+        );
       }
 
-      const uploadPromise = uploadFileDirectly(file, {
-        maxDimension,
-        maxStringLength,
+      const result = await uploadFileDirectly(file, {
+        maxDimension: effectiveMaxDimension,
+        maxStringLength: effectiveMaxStringLength,
         preserveTransparency,
       });
-
-      const timeoutPromise = new Promise<null>((resolve) =>
-        setTimeout(() => resolve(null), 3500)
-      );
-
-      const result = await Promise.race([uploadPromise, timeoutPromise]);
       if (result && result.success && result.url) {
         onChange(result.url);
       } else {
-        // Fast client-side compressed fallback if upload timed out
-        const compressed = await compressImageFile(
-          file,
-          maxDimension || 1920,
-          0.86,
-          maxStringLength || 260000,
-          preserveTransparency
+        throw new Error(
+          language === "lo"
+            ? "ການອັບໂຫຼດລົງ Firebase ບໍ່ສຳເລັດ"
+            : "Upload to Firebase failed"
         );
-        if (compressed) {
-          onChange(compressed);
-        } else {
-          throw new Error("Upload timed out");
-        }
       }
     } catch (err: any) {
       console.error("File upload error:", err);
-      try {
-        const compressed = await compressImageFile(
-          file,
-          maxDimension || 1600,
-          0.82,
-          maxStringLength || 220000,
-          preserveTransparency
-        );
-        if (compressed) {
-          onChange(compressed);
-        } else {
-          const reader = new FileReader();
-          reader.onload = (loadEvt) => {
-            const res = loadEvt.target?.result as string;
-            if (res) {
-              onChange(res);
-            }
-          };
-          reader.readAsDataURL(file);
-        }
-      } catch {
-        setUploadError(
-          language === "lo" ? "ການອັບໂຫຼດຂັດຂ້ອງ" : "Upload error"
-        );
-      }
+      setPreviewSrc(getCachedUploadUrl(value));
+      setUploadError(
+        err?.message ||
+          (language === "lo" ? "ການອັບໂຫຼດຮູບຂັດຂ້ອງ" : "Upload error")
+      );
     } finally {
       setIsUploading(false);
       if (fileInputRef.current) {

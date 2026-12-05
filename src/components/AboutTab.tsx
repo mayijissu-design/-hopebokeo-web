@@ -67,21 +67,23 @@ export const AboutTab: React.FC<AboutTabProps> = ({
   const bokeoPosterPosition = homePoster?.bokeoPosterPosition || "50% 50%";
   const bokeoPosterFit = homePoster?.bokeoPosterFit || "cover";
 
-  const defaultAboutHeroImage =
-    "/uploads/d1ff2c16-9f00-4563-a7e3-a34ec0649a7f_1788761811029_129.jpg";
+  const defaultAboutHeroImage = "/uploads/home_poster_banner.jpg";
 
   const heroBannerImage =
-    homePoster?.aboutHeroImageUrl && homePoster.aboutHeroImageUrl.trim() !== ""
+    homePoster?.aboutHeroImageUrl &&
+    homePoster.aboutHeroImageUrl.trim() !== "" &&
+    !homePoster.aboutHeroImageUrl.includes("photo-1544717305-2782549b5136")
       ? homePoster.aboutHeroImageUrl
       : defaultAboutHeroImage;
 
   const defaultWhoWeAreLocalImage =
-    "/uploads/416848893_1441279663411460_5205317115984311446_n__1__jpg_1788632235891_514.jpg";
+    "/uploads/1c0582fe-1926-4909-ae76-ccbce555eb63_1789145722843_999.jpg";
 
   const whoWeAreImage =
     homePoster?.bokeoImageUrl &&
     homePoster.bokeoImageUrl.trim() !== "" &&
-    !homePoster.bokeoImageUrl.includes("photo-1542601906990-b4d3fb778b09")
+    !homePoster.bokeoImageUrl.includes("photo-1542601906990-b4d3fb778b09") &&
+    !homePoster.bokeoImageUrl.includes("photo-1544717305-2782549b5136")
       ? homePoster.bokeoImageUrl
       : defaultWhoWeAreLocalImage;
 
@@ -276,9 +278,7 @@ export const AboutTab: React.FC<AboutTabProps> = ({
               transform: `scale(${bokeoPosterScale / 100})`,
               filter: `brightness(${Math.max(20, 100 - bokeoPosterDim * 0.75)}%)`,
             }}
-            onError={handleImageErrorWithFirestore(
-              "https://images.unsplash.com/photo-1544717305-2782549b5136?q=80&w=1600"
-            )}
+            onError={handleImageErrorWithFirestore("/uploads/home_poster_banner.jpg")}
             referrerPolicy="no-referrer"
           />
 
@@ -448,7 +448,7 @@ export const AboutTab: React.FC<AboutTabProps> = ({
                       transform: `scale(${whoWeAreScale / 100})`,
                     }}
                     onError={handleImageErrorWithFirestore(
-                      "/uploads/c084c02a-adf5-4498-ace3-aac9a4626ad2_jpg_1788505827641_344.jpg"
+                      "/uploads/1c0582fe-1926-4909-ae76-ccbce555eb63_1789145722843_999.jpg"
                     )}
                     referrerPolicy="no-referrer"
                   />

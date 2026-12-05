@@ -463,10 +463,11 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
   const [previewSlipUrl, setPreviewSlipUrl] = useState<string | null>(null);
 
   // Load finance transactions, QR accounts, and settings
-  const fetchFinance = async () => {
+  // Pass { skipFirestoreRead: true } on initial mount so onSnapshot performs the single Firestore read per collection
+  const fetchFinance = async (options?: { skipFirestoreRead?: boolean }) => {
     setIsLoading(true);
     try {
-      const data = await loadFinanceData();
+      const data = await loadFinanceData({ skipFirestoreRead: options?.skipFirestoreRead });
       const deletedIds = getDeletedFinanceIds();
       setDonations((prev) => {
         const map = new Map<string, DonationTransaction>();
@@ -499,16 +500,14 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
       }
 
       // Load dedicated Finance QR members collection
-      const qrData = await loadFinanceQrMembers();
+      const qrData = await loadFinanceQrMembers({ skipFirestoreRead: options?.skipFirestoreRead });
       
       // Intelligent merge to ensure existing QR codes, photos, and bank accounts are NEVER lost:
       const qrMap = new Map<string, FinanceQrMember>();
-      // Base defaults containing all 9 members with full base64 QR codes
       ((initialDefaultFinanceQrMembers as any[]) || []).forEach((def: any) => {
         qrMap.set(String(def.id), { ...def } as FinanceQrMember);
       });
 
-      // Overlay server or local cached data
       (qrData || []).forEach((q: any) => {
         if (q && q.id) {
           const matched = qrMap.get(String(q.id)) || Array.from(qrMap.values()).find(
@@ -533,63 +532,9 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
         }
       });
 
-      // Synchronize with teams: make sure any team member with QR or bank details is preserved
-      if (teams && teams.length > 0) {
-        teams.forEach((t) => {
-          const matchedById = qrMap.get(String(t.id));
-          const matchedByName = Array.from(qrMap.values()).find(
-            (q) => q.name?.trim().toLowerCase() === t.name?.trim().toLowerCase()
-          );
-          const matched = matchedById || matchedByName;
-
-          if (matched) {
-            // Keep whatever has the valid QR code and bank info
-            const hasValidMatchedQr = Boolean(matched.financeQrUrl && matched.financeQrUrl.startsWith('data:image'));
-            const hasValidTeamQr = Boolean(t.financeQrUrl && t.financeQrUrl.startsWith('data:image'));
-            const finalQr = hasValidMatchedQr ? matched.financeQrUrl : (hasValidTeamQr ? t.financeQrUrl : (matched.financeQrUrl || t.financeQrUrl || ''));
-            const merged: FinanceQrMember = {
-              ...matched,
-              name: matched.name || t.name,
-              imageUrl: (matched.imageUrl && matched.imageUrl.trim()) || t.imageUrl || '',
-              financeQrUrl: finalQr,
-              bankName: (matched.bankName && matched.bankName.trim()) || t.bankName || 'BCEL One',
-              bankAccountNumber: (matched.bankAccountNumber && matched.bankAccountNumber.trim()) || t.bankAccountNumber || '',
-              bankAccountName: (matched.bankAccountName && matched.bankAccountName.trim()) || t.bankAccountName || t.name,
-            };
-            qrMap.set(matched.id, merged);
-          } else if (t.financeQrUrl || t.bankAccountNumber) {
-            // Add team member with QR to Finance QR list
-            const newMember: FinanceQrMember = {
-              id: t.id || `fq_${t.rowId || Date.now()}`,
-              name: t.name || '',
-              imageUrl: t.imageUrl || '',
-              financeQrUrl: t.financeQrUrl || '',
-              bankName: t.bankName || 'BCEL One',
-              bankAccountNumber: t.bankAccountNumber || '',
-              bankAccountName: t.bankAccountName || t.name || '',
-            };
-            qrMap.set(newMember.id, newMember);
-          }
-        });
-      }
-
       const finalQrList = Array.from(qrMap.values());
       if (finalQrList.length > 0) {
         setQrMembers(finalQrList);
-      } else if (teams && teams.length > 0) {
-        // Initial auto-seed from teams into isolated finance_qr_members
-        const initialSeed: FinanceQrMember[] = teams.map((t, idx) => ({
-          id: t.id || `fq_${t.rowId || idx + 1}_${Date.now()}`,
-          name: t.name || '',
-          imageUrl: t.imageUrl || '',
-          financeQrUrl: t.financeQrUrl || '',
-          bankName: t.bankName || 'BCEL One',
-          bankAccountNumber: t.bankAccountNumber || '',
-          bankAccountName: t.bankAccountName || t.name || '',
-        }));
-        setQrMembers(initialSeed);
-        // Persist seed in background so it remains fully independent
-        Promise.all(initialSeed.map((item) => saveFinanceQrMemberToFirestore(item))).catch(console.error);
       }
     } catch (err) {
       console.error('Error fetching finance:', err);
@@ -598,8 +543,10 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
     }
   };
 
+  // Subscribe once on mount (empty dependency array prevents re-subscribing and re-reading Firestore whenever teams prop updates)
   useEffect(() => {
-    fetchFinance();
+    // Hydrate from local cache/defaults without duplicate getDocs; onSnapshot below performs the single Firestore read
+    fetchFinance({ skipFirestoreRead: true });
 
     let unsubDonations: (() => void) | undefined;
     let unsubDistributions: (() => void) | undefined;
@@ -726,6 +673,47 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
       if (unsubQrMembers) unsubQrMembers();
       if (unsubFinanceSettings) unsubFinanceSettings();
     };
+  }, []);
+
+  // Merge team QR/bank details in memory when teams prop updates without triggering Firestore reads
+  useEffect(() => {
+    if (!teams || teams.length === 0) return;
+    setQrMembers((prev) => {
+      const qrMap = new Map<string, FinanceQrMember>();
+      prev.forEach((m) => {
+        if (m && m.id) qrMap.set(String(m.id), m);
+      });
+      let changed = false;
+      teams.forEach((t) => {
+        const matchedById = qrMap.get(String(t.id));
+        const matchedByName = Array.from(qrMap.values()).find(
+          (q) => q.name?.trim().toLowerCase() === t.name?.trim().toLowerCase()
+        );
+        const matched = matchedById || matchedByName;
+        if (matched) {
+          const hasValidMatchedQr = Boolean(matched.financeQrUrl && matched.financeQrUrl.startsWith('data:image'));
+          const hasValidTeamQr = Boolean(t.financeQrUrl && t.financeQrUrl.startsWith('data:image'));
+          const finalQr = hasValidMatchedQr ? matched.financeQrUrl : (hasValidTeamQr ? t.financeQrUrl : (matched.financeQrUrl || t.financeQrUrl || ''));
+          if (finalQr !== matched.financeQrUrl) {
+            qrMap.set(matched.id, { ...matched, financeQrUrl: finalQr });
+            changed = true;
+          }
+        } else if (t.financeQrUrl || t.bankAccountNumber) {
+          const newMember: FinanceQrMember = {
+            id: t.id || `fq_${t.rowId || Date.now()}`,
+            name: t.name || '',
+            imageUrl: t.imageUrl || '',
+            financeQrUrl: t.financeQrUrl || '',
+            bankName: t.bankName || 'BCEL One',
+            bankAccountNumber: t.bankAccountNumber || '',
+            bankAccountName: t.bankAccountName || t.name || '',
+          };
+          qrMap.set(newMember.id, newMember);
+          changed = true;
+        }
+      });
+      return changed ? Array.from(qrMap.values()) : prev;
+    });
   }, [teams]);
 
   // Save Configured Percentage (Default for new entries)
@@ -739,8 +727,9 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
       setTempPercentInput(String(safePercent));
       setPercentSaveSuccess(true);
       setTimeout(() => setPercentSaveSuccess(false), 2500);
-    } catch (err) {
+    } catch (err: any) {
       console.error('Error saving finance reserve percent:', err);
+      alert(err?.message || (language === 'lo' ? 'ບັນທຶກລົງ Firebase ບໍ່ສຳເລັດ' : 'Failed to save to Firebase'));
     } finally {
       setIsSavingPercent(false);
     }
@@ -753,18 +742,27 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
     const safePercent = Math.min(100, Math.max(0, val));
     setIsLoading(true);
     try {
+      const updatedList: DonationTransaction[] = [];
       for (const d of batchPercentTarget.donations) {
         const updated: DonationTransaction = {
           ...d,
           deductionPercent: safePercent,
         };
-        await saveDonationTransactionToFirestore(updated);
+        const saved = await saveDonationTransactionToFirestore(updated);
+        updatedList.push(saved);
       }
-      await fetchFinance();
+      if (updatedList.length > 0) {
+        setDonations((prev) => {
+          const map = new Map(prev.map((x) => [x.id, x]));
+          updatedList.forEach((u) => map.set(u.id, u));
+          return Array.from(map.values());
+        });
+      }
       setIsBatchPercentModalOpen(false);
       setBatchPercentTarget(null);
-    } catch (err) {
+    } catch (err: any) {
       console.error('Error saving batch percentage:', err);
+      alert(err?.message || (language === 'lo' ? 'ບັນທຶກລົງ Firebase ບໍ່ສຳເລັດ' : 'Failed to save to Firebase'));
     } finally {
       setIsLoading(false);
     }
@@ -1527,11 +1525,10 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
         setFilterMonth('all');
         setFilterYear('all');
       }
-      await fetchFinance();
       setIsEditBatchModalOpen(false);
       setEditingBatchTarget(null);
     } catch (err: any) {
-      alert(err?.message || 'Failed to update batch');
+      alert(err?.message || (language === 'lo' ? 'ບັນທຶກລົງ Firebase ບໍ່ສຳເລັດ' : 'Failed to update batch'));
     } finally {
       setIsSavingBatchEdit(false);
     }
@@ -1615,6 +1612,7 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
       const mInt = parseInt(batch.meta.month, 10) || 1;
       const finalName = language === 'lo' ? `ຊຸດ ${newRound} ເດືອນ ${mInt}` : `Batch ${newRound} Month ${mInt}`;
       const targetBatchId = `batch_r${newRound}_m${batch.meta.month}_${batch.meta.year}`;
+      const updatedRecords: TeamDistribution[] = [];
       for (const item of batch.items) {
         const updated: TeamDistribution = {
           ...item,
@@ -1622,9 +1620,16 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
           batchName: finalName,
           batchId: targetBatchId,
         };
-        await saveTeamDistributionToFirestore(updated);
+        const saved = await saveTeamDistributionToFirestore(updated);
+        updatedRecords.push(saved);
       }
-      await fetchFinance();
+      if (updatedRecords.length > 0) {
+        setDistributions((prev) => {
+          const map = new Map(prev.map((x) => [x.id, x]));
+          updatedRecords.forEach((rec) => map.set(rec.id, rec));
+          return Array.from(map.values());
+        });
+      }
       setEditingBatchRoundId(null);
     } catch (err: any) {
       console.error('Failed to update batch round:', err);
@@ -1644,6 +1649,7 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
     try {
       const finalName = language === 'lo' ? `ສຸກເສິນ ງວດ ${newRound}` : `Emergency Batch #${newRound}`;
       const targetBatchId = `em_batch_r${newRound}_${Date.now()}`;
+      const updatedRecords: TeamDistribution[] = [];
       for (const item of batch.items) {
         const updated: TeamDistribution = {
           ...item,
@@ -1651,9 +1657,16 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
           batchName: finalName,
           batchId: targetBatchId,
         };
-        await saveTeamDistributionToFirestore(updated);
+        const saved = await saveTeamDistributionToFirestore(updated);
+        updatedRecords.push(saved);
       }
-      await fetchFinance();
+      if (updatedRecords.length > 0) {
+        setDistributions((prev) => {
+          const map = new Map(prev.map((x) => [x.id, x]));
+          updatedRecords.forEach((rec) => map.set(rec.id, rec));
+          return Array.from(map.values());
+        });
+      }
       setEditingEmBatchRoundId(null);
     } catch (err: any) {
       console.error('Failed to update emergency batch round:', err);
@@ -1772,6 +1785,7 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
     setIsLoading(true);
     try {
       const targetBatchId = `batch_${Date.now()}`;
+      const updatedRecords: TeamDistribution[] = [];
       for (const item of teamDistributionsAll) {
         const updated: TeamDistribution = {
           ...item,
@@ -1781,9 +1795,16 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
           batchMonth: '08',
           period: '2026-08',
         };
-        await saveTeamDistributionToFirestore(updated);
+        const saved = await saveTeamDistributionToFirestore(updated);
+        updatedRecords.push(saved);
       }
-      await fetchFinance();
+      if (updatedRecords.length > 0) {
+        setDistributions((prev) => {
+          const map = new Map(prev.map((x) => [x.id, x]));
+          updatedRecords.forEach((rec) => map.set(rec.id, rec));
+          return Array.from(map.values());
+        });
+      }
     } catch (err: any) {
       alert(err?.message || 'Failed to merge');
     } finally {
@@ -1947,53 +1968,64 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
       createdAt: editingDonation?.createdAt || new Date().toISOString(),
     };
 
-    // Update UI state immediately before background network sync
-    setDonations((prev) => [payload, ...prev.filter((d) => d.id !== payload.id)]);
-    if (selectedInflowDetail && selectedInflowDetail.id === payload.id) {
-      setSelectedInflowDetail(payload);
-    }
-
-    setSelectedKpiBatch('latest');
-    if (filterMonth !== 'all' && filterMonth !== parsedBatch.month) {
-      setFilterMonth('all');
-    }
-    if (filterYear !== 'all' && filterYear !== yStr) {
-      setFilterYear('all');
-    }
-
-    setIsAddDonationOpen(false);
-    setEditingDonation(null);
-    setDonationDesc('');
-    setDonationAmount('');
-    setDonationEvidence('');
-    setDonationBatchName('');
-    setDonationBatchId('');
-    const shouldApplyToBatch = applyPercentToBatch;
-    const shouldUpdateGlobal = updateGlobalPercent;
-    setUpdateGlobalPercent(false);
-    setApplyPercentToBatch(false);
-
-    const savedDonation = await saveDonationTransactionToFirestore(payload);
-    setDonations((prev) => [savedDonation, ...prev.filter((d) => d.id !== savedDonation.id)]);
-
-    if (shouldApplyToBatch) {
-      const targetBatchKey = payload.batchId;
-      const targetRound = payload.batchRound;
-      const sameBatchItems = donations.filter(
-        (it) => it.id !== payload.id && (it.batchId === targetBatchKey || (it.batchRound === targetRound && targetRound !== undefined))
-      );
-      for (const item of sameBatchItems) {
-        const updatedItem = await saveDonationTransactionToFirestore({
-          ...item,
-          deductionPercent: chosenPercent,
-        });
-        setDonations((prev) => prev.map((d) => (d.id === updatedItem.id ? updatedItem : d)));
+    setIsLoading(true);
+    try {
+      const savedDonation = await saveDonationTransactionToFirestore(payload);
+      setDonations((prev) => [savedDonation, ...prev.filter((d) => d.id !== savedDonation.id)]);
+      if (selectedInflowDetail && selectedInflowDetail.id === savedDonation.id) {
+        setSelectedInflowDetail(savedDonation);
       }
-    }
 
-    if (shouldUpdateGlobal) {
-      await saveFinanceSettingsToFirestore({ emergencyReservePercent: chosenPercent });
-      setEmergencyPercent(chosenPercent);
+      const shouldApplyToBatch = applyPercentToBatch;
+      const shouldUpdateGlobal = updateGlobalPercent;
+
+      if (shouldApplyToBatch) {
+        const targetBatchKey = payload.batchId;
+        const targetRound = payload.batchRound;
+        const sameBatchItems = donations.filter(
+          (it) => it.id !== payload.id && (it.batchId === targetBatchKey || (it.batchRound === targetRound && targetRound !== undefined))
+        );
+        for (const item of sameBatchItems) {
+          const updatedItem = await saveDonationTransactionToFirestore({
+            ...item,
+            deductionPercent: chosenPercent,
+          });
+          setDonations((prev) => prev.map((d) => (d.id === updatedItem.id ? updatedItem : d)));
+        }
+      }
+
+      if (shouldUpdateGlobal) {
+        await saveFinanceSettingsToFirestore({ emergencyReservePercent: chosenPercent });
+        setEmergencyPercent(chosenPercent);
+      }
+
+      setSelectedKpiBatch('latest');
+      if (filterMonth !== 'all' && filterMonth !== parsedBatch.month) {
+        setFilterMonth('all');
+      }
+      if (filterYear !== 'all' && filterYear !== yStr) {
+        setFilterYear('all');
+      }
+
+      setIsAddDonationOpen(false);
+      setEditingDonation(null);
+      setDonationDesc('');
+      setDonationAmount('');
+      setDonationEvidence('');
+      setDonationBatchName('');
+      setDonationBatchId('');
+      setUpdateGlobalPercent(false);
+      setApplyPercentToBatch(false);
+    } catch (err: any) {
+      console.error('Failed to save donation to Firebase:', err);
+      alert(
+        err?.message ||
+          (language === 'lo'
+            ? '❌ ບັນທຶກລົງ Firebase ບໍ່ສຳເລັດ! ກະລຸນາກວດສອບອິນເຕີເນັດ ຫຼື ໂຄຕ້າ Firebase.'
+            : '❌ Failed to save donation to Firebase! Please check your connection or Firebase quota.')
+      );
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -2089,18 +2121,18 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
     const target = deleteTarget;
     try {
       if (target.type === 'inflow') {
+        await deleteDonationTransactionFromFirestore(target.id);
         setDonations((prev) => prev.filter((d) => d.id !== target.id));
         if (selectedInflowId === target.id) {
           setSelectedInflowId('all');
           setSelectedInflowDetail(null);
         }
-        await deleteDonationTransactionFromFirestore(target.id);
       } else if (target.type === 'team_dist' || target.type === 'emergency_dist') {
+        await deleteTeamDistributionFromFirestore(target.id);
         setDistributions((prev) => prev.filter((d) => d.id !== target.id));
         if (selectedDistDetail?.id === target.id) {
           setSelectedDistDetail(null);
         }
-        await deleteTeamDistributionFromFirestore(target.id);
       } else if (target.type === 'batch') {
         const idSet = new Set(target.itemIds || []);
         const itemsToDelete = distributions.filter(
@@ -2114,9 +2146,10 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
         const toDeleteIds = itemsToDelete.length > 0 ? itemsToDelete.map((x) => x.id) : (target.itemIds || []);
         const toDeleteSet = new Set(toDeleteIds);
 
-        setDistributions((prev) => prev.filter((d) => !toDeleteSet.has(d.id)));
         await deleteBatchDistributionsFromFirestore(target.id, toDeleteIds, target.title);
+        setDistributions((prev) => prev.filter((d) => !toDeleteSet.has(d.id)));
       } else if (target.type === 'batch_cut_item') {
+        await deleteTeamDistributionFromFirestore(target.id);
         setDistributions((prev) => prev.filter((d) => d.id !== target.id));
         if (editingBatchTarget) {
           const remaining = (editingBatchTarget.items || []).filter((d: any) => d.id !== target.id);
@@ -2127,13 +2160,11 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
             totalAmount: newTotal,
           });
         }
-        await deleteTeamDistributionFromFirestore(target.id);
       }
       setDeleteTarget(null);
-      await fetchFinance();
     } catch (err: any) {
       console.error('Failed to delete item:', err);
-      alert(err?.message || (language === 'lo' ? 'ເກີດຂໍ້ຜິດພາດໃນການລຶບ' : 'Delete failed'));
+      alert(err?.message || (language === 'lo' ? 'ເກີດຂໍ້ຜິດພາດໃນການລຶບຈາກ Firebase' : 'Delete from Firebase failed'));
     } finally {
       setIsDeletingTarget(false);
     }
@@ -2209,35 +2240,42 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
       createdAt: editingDist?.createdAt || new Date().toISOString(),
     };
 
-    // 1. Update React state & close modal immediately so UI never hangs on Firestore timeouts
-    setDistributions((prev) => [payload, ...prev.filter((d) => d.id !== payload.id)]);
-    if (selectedDistDetail && selectedDistDetail.id === payload.id) {
-      setSelectedDistDetail(payload);
-    }
-    setSelectedTeamBatchFilter('all');
-    if (filterMonth !== 'all' && filterMonth !== distMonth) {
-      setFilterMonth('all');
-    }
-    if (filterYear !== 'all' && filterYear !== syncedYear) {
-      setFilterYear('all');
-    }
-    setCollapsedTeamBatchIds((prev) => ({
-      ...prev,
-      [payload.batchId || effectiveBatchId]: false,
-    }));
+    setIsLoading(true);
+    try {
+      // Compress evidence slip (<100KB, <=800px, JPEG 0.6) and persist directly to Firebase Firestore
+      const savedDist = await saveTeamDistributionToFirestore(payload);
+      setDistributions((prev) => [savedDist, ...prev.filter((d) => d.id !== savedDist.id)]);
+      if (selectedDistDetail && selectedDistDetail.id === savedDist.id) {
+        setSelectedDistDetail(savedDist);
+      }
+      setSelectedTeamBatchFilter('all');
+      if (filterMonth !== 'all' && filterMonth !== distMonth) {
+        setFilterMonth('all');
+      }
+      if (filterYear !== 'all' && filterYear !== syncedYear) {
+        setFilterYear('all');
+      }
+      setCollapsedTeamBatchIds((prev) => ({
+        ...prev,
+        [savedDist.batchId || effectiveBatchId]: false,
+      }));
 
-    setIsAddDistOpen(false);
-    setEditingDist(null);
-    setDistRecipient('');
-    setDistAmount('');
-    setDistEvidence('');
-    setDistNotes('');
-
-    // 2. Persist to IndexedDB, localStorage, server disk, and Firestore
-    const savedDist = await saveTeamDistributionToFirestore(payload);
-    setDistributions((prev) => [savedDist, ...prev.filter((d) => d.id !== savedDist.id)]);
-    if (selectedDistDetail && selectedDistDetail.id === savedDist.id) {
-      setSelectedDistDetail(savedDist);
+      setIsAddDistOpen(false);
+      setEditingDist(null);
+      setDistRecipient('');
+      setDistAmount('');
+      setDistEvidence('');
+      setDistNotes('');
+    } catch (err: any) {
+      console.error('Failed to save team distribution to Firebase:', err);
+      alert(
+        err?.message ||
+          (language === 'lo'
+            ? '❌ ບັນທຶກການໂອນລົງ Firebase ບໍ່ສຳເລັດ! ກະລຸນາລອງໃໝ່ອີກຄັ້ງ.'
+            : '❌ Failed to save transfer to Firebase! Please try again.')
+      );
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -2292,27 +2330,33 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
       ...(targetDonationBatchKey ? { donationBatchKey: targetDonationBatchKey } : {}),
     } as TeamDistribution;
 
-    // 1. Update React state & close modal immediately
-    setDistributions((prev) => [payload, ...prev.filter((d) => d.id !== payload.id)]);
-    if (selectedDistDetail && selectedDistDetail.id === payload.id) {
-      setSelectedDistDetail(payload);
-    }
-    if (filterMonth !== 'all' || filterYear !== 'all') {
-      setFilterMonth('all');
-      setFilterYear('all');
-    }
-    setIsAddEmergencyOpen(false);
-    setEditingEmergency(null);
-    setEmRecipient('');
-    setEmAmount('');
-    setEmEvidence('');
-    setEmNotes('');
-
-    // 2. Persist in background
-    const savedEm = await saveTeamDistributionToFirestore(payload);
-    setDistributions((prev) => [savedEm, ...prev.filter((d) => d.id !== savedEm.id)]);
-    if (selectedDistDetail && selectedDistDetail.id === savedEm.id) {
-      setSelectedDistDetail(savedEm);
+    setIsLoading(true);
+    try {
+      const savedEm = await saveTeamDistributionToFirestore(payload);
+      setDistributions((prev) => [savedEm, ...prev.filter((d) => d.id !== savedEm.id)]);
+      if (selectedDistDetail && selectedDistDetail.id === savedEm.id) {
+        setSelectedDistDetail(savedEm);
+      }
+      if (filterMonth !== 'all' || filterYear !== 'all') {
+        setFilterMonth('all');
+        setFilterYear('all');
+      }
+      setIsAddEmergencyOpen(false);
+      setEditingEmergency(null);
+      setEmRecipient('');
+      setEmAmount('');
+      setEmEvidence('');
+      setEmNotes('');
+    } catch (err: any) {
+      console.error('Failed to save emergency transfer to Firebase:', err);
+      alert(
+        err?.message ||
+          (language === 'lo'
+            ? '❌ ບັນທຶກການໂອນສຸກເສີນລົງ Firebase ບໍ່ສຳເລັດ! ກະລຸນາລອງໃໝ່ອີກຄັ້ງ.'
+            : '❌ Failed to save emergency transfer to Firebase! Please try again.')
+      );
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -2360,31 +2404,48 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
     const newBatchId = `batch_${Date.now()}`;
     const finalPeriod = `${autoBatchYear}-${autoBatchMonth}`;
 
-    for (const t of activeTeams) {
-      const payload: TeamDistribution = {
-        id: `dist_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
-        period: finalPeriod,
-        batchId: newBatchId,
-        batchName: finalBatchName,
-        batchRound: autoBatchRound,
-        batchMonth: autoBatchMonth,
-        recipientName: t.name,
-        amount: splitAmount,
-        currency,
-        status: 'transferred',
-        transferDate: finalDate,
-        transferTime: finalTime,
-        category: 'team',
-        notes: autoBatchNotes || (selectedInflow ? `ແບ່ງ 80% ຈາກຍອດ ${selectedInflow.description}` : 'ແບ່ງປັນອັດຕະໂນມັດ 80%'),
-        createdAt: new Date().toISOString(),
-      };
-      await saveTeamDistributionToFirestore(payload);
+    setIsLoading(true);
+    try {
+      const savedRecords: TeamDistribution[] = [];
+      for (const t of activeTeams) {
+        const payload: TeamDistribution = {
+          id: `dist_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+          period: finalPeriod,
+          batchId: newBatchId,
+          batchName: finalBatchName,
+          batchRound: autoBatchRound,
+          batchMonth: autoBatchMonth,
+          recipientName: t.name,
+          amount: splitAmount,
+          currency,
+          status: 'transferred',
+          transferDate: finalDate,
+          transferTime: finalTime,
+          category: 'team',
+          notes: autoBatchNotes || (selectedInflow ? `ແບ່ງ 80% ຈາກຍອດ ${selectedInflow.description}` : 'ແບ່ງປັນອັດຕະໂນມັດ 80%'),
+          createdAt: new Date().toISOString(),
+        };
+        const saved = await saveTeamDistributionToFirestore(payload);
+        savedRecords.push(saved);
+      }
+      if (savedRecords.length > 0) {
+        setDistributions((prev) => [...savedRecords, ...prev]);
+      }
+      setIsAutoBatchModalOpen(false);
+      setAutoBatchName('');
+      setAutoBatchCustomPool('');
+      setAutoBatchNotes('');
+    } catch (err: any) {
+      console.error('Failed to auto-distribute batch to Firebase:', err);
+      alert(
+        err?.message ||
+          (language === 'lo'
+            ? '❌ ສ້າງຊຸດແບ່ງປັນລົງ Firebase ບໍ່ສຳເລັດ!'
+            : '❌ Failed to save auto-distributed batch to Firebase!')
+      );
+    } finally {
+      setIsLoading(false);
     }
-    await fetchFinance();
-    setIsAutoBatchModalOpen(false);
-    setAutoBatchName('');
-    setAutoBatchCustomPool('');
-    setAutoBatchNotes('');
   };
 
   // Export CSV
@@ -3997,8 +4058,9 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
                   onChange={setDonationEvidence}
                   language={language}
                   returnBase64DataUrl={true}
-                  maxDimension={1400}
-                  maxStringLength={220000}
+                  maxDimension={800}
+                  initialQuality={0.6}
+                  maxStringLength={120000}
                   label=""
                   placeholder={language === 'lo' ? 'ວາງລິ້ງຮູບສະລິບ ຫຼື ເລືອກຮູບຈາກເຄື່ອງ...' : 'Paste slip image URL or choose file...'}
                 />
@@ -4733,8 +4795,9 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
                   onChange={setDistEvidence}
                   language={language}
                   returnBase64DataUrl={true}
-                  maxDimension={1400}
-                  maxStringLength={220000}
+                  maxDimension={800}
+                  initialQuality={0.6}
+                  maxStringLength={120000}
                   label=""
                   placeholder={language === 'lo' ? 'ວາງລິ້ງຮູບສະລິບ ຫຼື ເລືອກຮູບຈາກເຄື່ອງ...' : 'Paste slip image URL or choose file...'}
                 />
@@ -4926,8 +4989,9 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
                   onChange={setEmEvidence}
                   language={language}
                   returnBase64DataUrl={true}
-                  maxDimension={1400}
-                  maxStringLength={220000}
+                  maxDimension={800}
+                  initialQuality={0.6}
+                  maxStringLength={120000}
                   label=""
                   placeholder={language === 'lo' ? 'ວາງລິ້ງຮູບສະລິບ ຫຼື ເລືອກຮູບຈາກເຄື່ອງ...' : 'Paste slip image URL or choose file...'}
                 />
@@ -6080,6 +6144,10 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
                         onChange={(url) => setEditingMemberQr({ ...editingMemberQr, imageUrl: url })}
                         language={language}
                         fileType="image"
+                        returnBase64DataUrl={true}
+                        maxDimension={800}
+                        initialQuality={0.6}
+                        maxStringLength={120000}
                         label=""
                         placeholder={language === 'lo' ? 'ອັບໂຫຼດຮູບໂປຣໄຟລ໌ ຫຼື ວາງລິ້ງ...' : 'Upload profile picture or paste URL...'}
                       />
@@ -6111,6 +6179,10 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
                         onChange={(url) => setEditingMemberQr({ ...editingMemberQr, financeQrUrl: url })}
                         language={language}
                         fileType="image"
+                        returnBase64DataUrl={true}
+                        maxDimension={800}
+                        initialQuality={0.6}
+                        maxStringLength={120000}
                         label=""
                         placeholder={language === 'lo' ? 'ອັບໂຫຼດຮູບ QR ຈາກເຄື່ອງ ຫຼື ວາງລິ້ງຮູບ...' : 'Upload QR image or paste URL...'}
                       />

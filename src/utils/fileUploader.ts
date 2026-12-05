@@ -31,9 +31,35 @@ export interface UploadOptions {
 const CHUNK_SIZE = 650000;
 const uploadBlobUrlCache = new Map<string, string>();
 const pendingResolutions = new Map<string, Promise<string>>();
-const failedResolutionCache = new Set<string>();
+const FAILED_UPLOAD_KEYS_STORAGE = 'hb_failed_upload_resolutions';
+const failedResolutionCache = new Set<string>(
+  (() => {
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        const raw = sessionStorage.getItem(FAILED_UPLOAD_KEYS_STORAGE);
+        if (raw) {
+          const arr = JSON.parse(raw);
+          if (Array.isArray(arr)) return arr;
+        }
+      }
+    } catch {}
+    return [];
+  })()
+);
+
+function markUploadResolutionFailed(key: string) {
+  failedResolutionCache.add(key);
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(
+        FAILED_UPLOAD_KEYS_STORAGE,
+        JSON.stringify(Array.from(failedResolutionCache).slice(-250))
+      );
+    }
+  } catch {}
+}
+
 let firestoreQuotaCoolingUntil = 0;
-let serverUploadRouteUnavailable = false;
 
 function isKnownStaticHost(): boolean {
   if (typeof window === 'undefined') return false;
@@ -65,6 +91,34 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label = 'operation'): P
   });
 }
 
+const STATIC_UPLOAD_ALIASES: Record<string, string> = {
+  '/uploads/imageUrl_1793870735423_802.jpg': '/uploads/village_v4929_a6ec7e7494.jpg',
+  '/uploads/imageUrl_1793870735427_755.jpg': '/uploads/event_e103_cover_59844e2480.jpg',
+  '/uploads/imageUrls_0_1793870735429_714.jpg': '/uploads/event_e103_0_59844e2480.jpg',
+  '/uploads/imageUrl_1793870735431_504.jpg': '/uploads/event_e761_cover_eb0417ab55.jpg',
+  '/uploads/imageUrls_0_1793870735433_555.jpg': '/uploads/event_e761_0_eb0417ab55.jpg',
+  '/uploads/imageUrl_1793870735434_35.jpg': '/uploads/event_e972_cover_961b9158fd.jpg',
+  '/uploads/imageUrls_0_1793870735436_528.jpg': '/uploads/event_e972_0_961b9158fd.jpg',
+  '/uploads/imageUrl_1793870735437_733.jpg': '/uploads/team_sayvon_photo_5ae1052093.jpg',
+  '/uploads/financeQrUrl_1793870735438_945.jpg': '/uploads/team_sayvon_qr_130fbc9d37.jpg',
+  '/uploads/financeQrUrl_1793870735439_623.jpg': '/uploads/team_khou_qr_64e88733d2.jpg',
+  '/uploads/imageUrl_1793870735440_131.jpg': '/uploads/team_khou_photo_54aab6ca63.jpg',
+  '/uploads/financeQrUrl_1793870735441_321.jpg': '/uploads/team_phonexay_qr_8840e4f3e5.jpg',
+  '/uploads/imageUrl_1793870735442_880.jpg': '/uploads/team_oudomphone_photo_dfb9af8152.jpg',
+  '/uploads/imageUrl_1793870735442_116.jpg': '/uploads/team_phard_photo_24fe45ea80.jpg',
+  '/uploads/financeQrUrl_1793870735443_352.jpg': '/uploads/team_phard_qr_d94fc5c43d.jpg',
+  '/uploads/imageUrl_1793870735451_897.jpg': '/uploads/team_justin_photo_d7762b6332.jpg',
+  '/uploads/financeQrUrl_1793870735452_275.jpg': '/uploads/team_pan_panyahak_qr_80275112b1.jpg',
+  '/uploads/WhatsApp_Image_2026-11-03_at_9_2_1793775004948_960.jpeg': '/uploads/home_poster_banner.jpg',
+  '/uploads/WhatsApp_Image_2026-11-03_at_9_2_1793794438798_195.jpg': '/uploads/home_poster_banner.jpg',
+  '/uploads/WhatsApp_Image_2026-11-03_at_9_2_1793794331680_454.jpg': '/uploads/home_poster_banner.jpg',
+  '/uploads/WhatsApp_Image_2026-08-26_at_1_4_1793794275084_421.jpg': '/uploads/home_poster_banner.jpg',
+  '/uploads/19d5059b-ac15-439a-bd63-02dafad7_1793869383321_500.jpg':
+    '/uploads/1c0582fe-1926-4909-ae76-ccbce555eb63_1789145722843_999.jpg',
+  '/uploads/c084c02a-adf5-4498-ace3-aac9a4626ad2_jpg_1788505827641_344.jpg':
+    '/uploads/1c0582fe-1926-4909-ae76-ccbce555eb63_1789145722843_999.jpg',
+};
+
 /**
  * Strips any temporary preview or localhost origin from an `/uploads/...` URL so that
  * stored and rendered URLs are always clean, portable `/uploads/<filename>` paths.
@@ -75,7 +129,8 @@ export function normalizeUploadUrl(url?: string): string {
   if (trimmed.startsWith('data:') || trimmed.startsWith('blob:')) return trimmed;
   const match = trimmed.match(/^(?:https?:\/\/[^/]+)?(\/uploads\/[^?#]+)(.*)$/i);
   if (match) {
-    return `${match[1]}${match[2] || ''}`;
+    const cleanPath = STATIC_UPLOAD_ALIASES[match[1]] || match[1];
+    return `${cleanPath}${match[2] || ''}`;
   }
   return trimmed;
 }
@@ -227,13 +282,13 @@ export async function resolveUploadUrl(url: string): Promise<string> {
           return blobUrl;
         }
       }
-      failedResolutionCache.add(normalizedKey);
+      markUploadResolutionFailed(normalizedKey);
     } catch (err: any) {
       const msg = String(err?.message || err?.code || err || '');
       if (msg.includes('resource-exhausted') || msg.includes('Quota')) {
-        firestoreQuotaCoolingUntil = Date.now() + 5 * 60 * 1000;
+        firestoreQuotaCoolingUntil = Date.now() + 10 * 60 * 1000;
       }
-      failedResolutionCache.add(normalizedKey);
+      markUploadResolutionFailed(normalizedKey);
     } finally {
       pendingResolutions.delete(normalizedKey);
     }
@@ -428,58 +483,7 @@ export async function uploadFileDirectly(
     }
   }
 
-  // 2. Try Express `/api/upload-file` ONLY if not on a known static host (Netlify/Vercel)
-  if (!isKnownStaticHost() && !serverUploadRouteUnavailable) {
-    try {
-      const formData = new FormData();
-      formData.append('file', uploadBlob, uploadFileName);
-
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 2500);
-
-      const response = await fetch('/api/upload-file', {
-        method: 'POST',
-        body: formData,
-        signal: controller.signal,
-      });
-      clearTimeout(timeoutId);
-
-      if (response.status === 404 || response.status === 405) {
-        serverUploadRouteUnavailable = true;
-      } else {
-        const contentType = response.headers.get('content-type') || '';
-        if (response.ok && contentType.includes('application/json')) {
-          const data = await response.json();
-          if (data.success && data.url) {
-            uploadBlobUrlCache.set(data.url, instantBlobUrl);
-            failedResolutionCache.delete(data.url);
-            // Mirror to Firestore in the background (non-blocking!) so static sites also have it
-            if (optimizedDataUrl) {
-              saveBase64ToFirestoreUploadedFiles(
-                optimizedDataUrl,
-                'img',
-                uploadBlob.type || file.type,
-                data.url
-              ).catch(() => {});
-            } else {
-              uploadFileToFirestoreDirectly(file, instantBlobUrl, data.url).catch(() => {});
-            }
-            return {
-              success: true,
-              url: data.url,
-              fileName: data.fileName || uploadFileName,
-              size: data.size || uploadBlob.size,
-            };
-          }
-        }
-      }
-    } catch {
-      // Server route timed out or unavailable; proceed immediately to fast client fallback
-    }
-  }
-
-  // 3. Static host (e.g. hopebokeo.org) or Express offline:
-  // If we already have the optimized data URL, save it to Firestore with a 2.5s timeout
+  // Save directly to Firestore (or return compact base64 data URL) without Server Disk /api/upload-file
   if (optimizedDataUrl) {
     const cleanBaseName =
       uploadFileName
@@ -500,7 +504,6 @@ export async function uploadFileDirectly(
     };
   }
 
-  // 4. Non-image or fallback file upload to Firestore
   return await uploadFileToFirestoreDirectly(file, instantBlobUrl);
 }
 

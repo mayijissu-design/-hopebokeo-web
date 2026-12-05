@@ -762,7 +762,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                   style={getPosterImageStyle(idx)}
                   loading={idx === 0 ? 'eager' : 'lazy'}
                   onError={handleImageErrorWithFirestore(
-                    'https://images.unsplash.com/photo-1544717305-2782549b5136?q=80&w=1800'
+                    '/uploads/home_poster_banner.jpg'
                   )}
                 />
               );
@@ -1216,7 +1216,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                     className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
                     loading="lazy"
                     onError={handleImageErrorWithFirestore(
-                      'https://images.unsplash.com/photo-1511632765486-a01980e01a18?q=80&w=800'
+                      '/uploads/event_cover_1791621082643_490.jpg'
                     )}
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-black/20 via-transparent to-transparent pointer-events-none" />
@@ -1265,7 +1265,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
               alt="Mekong River Sunset in Bokeo"
               className="w-full h-full object-cover object-center brightness-75 contrast-110"
               onError={handleImageErrorWithFirestore(
-                'https://images.unsplash.com/photo-1544717305-2782549b5136?q=80&w=1600'
+                '/uploads/home_poster_banner.jpg'
               )}
             />
             {/* Subtle dark gradient overlay */}

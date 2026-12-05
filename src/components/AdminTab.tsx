@@ -23,6 +23,7 @@ import { EventReportModal } from './EventReportModal';
 import { formatDateRange } from '../utils/dateFormatter';
 import { compressImageFile, shrinkBase64DataUrl, optimizePosterForFirestore } from '../utils/imageCompressor';
 import { uploadFileDirectly } from '../utils/fileUploader';
+import { handleImageErrorWithFirestore } from '../utils/imageFallback';
 import { getLocalizedRole } from '../utils/roleUtils';
 import {
   parseCoordinatesFromUrl,
@@ -3459,11 +3460,14 @@ export const AdminTab: React.FC<AdminTabProps> = ({
                         <img
                           src={
                             t.imageUrl ||
-                            'https://images.unsplash.com/photo-1534528741775-53994a69daeb?q=80&w=200'
+                            '/uploads/team_phet_photo_f9950b0a23.jpg'
                           }
                           alt={t.name}
                           className="w-full h-full object-cover rounded-full shrink-0"
                           referrerPolicy="no-referrer"
+                          onError={handleImageErrorWithFirestore(
+                            '/uploads/team_phet_photo_f9950b0a23.jpg'
+                          )}
                         />
                       </div>
                     </td>
@@ -3486,6 +3490,7 @@ export const AdminTab: React.FC<AdminTabProps> = ({
                             alt="QR"
                             className="w-7 h-7 object-contain rounded bg-white border border-purple-300 p-0.5 shadow-2xs cursor-pointer hover:scale-125 transition"
                             onClick={() => onEditTeam(t)}
+                            onError={handleImageErrorWithFirestore()}
                             title={language === 'lo' ? 'ກົດເພື່ອເບິ່ງ / ແກ້ໄຂ' : 'Click to view / edit'}
                           />
                           <div className="text-[10px]">

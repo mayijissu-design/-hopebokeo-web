@@ -1,5 +1,5 @@
-import { db, collection, doc, getDocs, getDoc, setDoc, deleteDoc } from './firebase';
-import { optimizePosterForFirestore, emergencyCompressObject } from '../utils/imageCompressor';
+import { db, collection, doc, getDocs, getDoc, setDoc, deleteDoc, formatFirestoreErrorMessage } from './firebase';
+import { optimizePosterForFirestore, emergencyCompressObject, compressSlipImage } from '../utils/imageCompressor';
 import { parseCoordinatesFromUrl, normalizeCoordinates } from '../utils/mapUtils';
 import { DEFAULT_BOKEO_TIMELINE } from '../data/timelineDefaults';
 import { initialDefaultFinanceData } from '../data/financeDefaults';
@@ -408,40 +408,29 @@ export async function deleteEventFromFirestore(rowId: number, id?: string) {
 
 export async function saveTeamToFirestore(team: any) {
   const docId = team.id || `t_${team.rowId || Date.now()}`;
-  let existingData: any = {};
-  if (!isFirestoreReadQuotaExceeded()) {
-    try {
-      const snap = await getDoc(doc(db, TEAMS_COL, docId));
-      if (snap.exists()) {
-        existingData = snap.data() || {};
-      }
-    } catch (e) {
-      markFirestoreQuotaExceeded(e);
-    }
-  }
-
-  const teamPayload = {
-    ...existingData,
+  const teamPayload: Record<string, any> = {
     ...team,
     id: docId,
     updatedAt: new Date().toISOString(),
-    hidden: team.hidden !== undefined ? Boolean(team.hidden) : Boolean(existingData.hidden),
-    financeQrUrl: (team.financeQrUrl && team.financeQrUrl.trim() !== '')
-      ? team.financeQrUrl.trim()
-      : (existingData.financeQrUrl || ''),
-    imageUrl: (team.imageUrl && team.imageUrl.trim() !== '')
-      ? team.imageUrl.trim()
-      : (existingData.imageUrl || ''),
-    bankAccountNumber: (team.bankAccountNumber && team.bankAccountNumber.trim() !== '')
-      ? team.bankAccountNumber.trim()
-      : (existingData.bankAccountNumber || ''),
-    bankName: (team.bankName && team.bankName.trim() !== '')
-      ? team.bankName.trim()
-      : (existingData.bankName || 'BCEL One'),
-    bankAccountName: (team.bankAccountName && team.bankAccountName.trim() !== '')
-      ? team.bankAccountName.trim()
-      : (existingData.bankAccountName || existingData.name || team.name || ''),
   };
+  if (team.hidden !== undefined) {
+    teamPayload.hidden = Boolean(team.hidden);
+  }
+  if (typeof team.financeQrUrl === 'string' && team.financeQrUrl.trim() !== '') {
+    teamPayload.financeQrUrl = team.financeQrUrl.trim();
+  }
+  if (typeof team.imageUrl === 'string' && team.imageUrl.trim() !== '') {
+    teamPayload.imageUrl = team.imageUrl.trim();
+  }
+  if (typeof team.bankAccountNumber === 'string' && team.bankAccountNumber.trim() !== '') {
+    teamPayload.bankAccountNumber = team.bankAccountNumber.trim();
+  }
+  if (typeof team.bankName === 'string' && team.bankName.trim() !== '') {
+    teamPayload.bankName = team.bankName.trim();
+  }
+  if (typeof team.bankAccountName === 'string' && team.bankAccountName.trim() !== '') {
+    teamPayload.bankAccountName = team.bankAccountName.trim();
+  }
 
   await setDoc(doc(db, TEAMS_COL, docId), sanitizeForFirestore(teamPayload), { merge: true });
   return teamPayload;
@@ -569,60 +558,6 @@ export async function saveGlobalSettingsToFirestore(settings: {
 }
 
 const DELETED_FINANCE_IDS_KEY = 'hb_deleted_finance_ids';
-const FINANCE_IDB_NAME = 'hb_finance_db_v1';
-const FINANCE_IDB_STORE = 'finance_kv';
-const memoryFinanceCache: Record<string, any> = {};
-
-function openFinanceIdb(): Promise<IDBDatabase | null> {
-  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
-  return new Promise((resolve) => {
-    try {
-      const req = indexedDB.open(FINANCE_IDB_NAME, 1);
-      req.onupgradeneeded = () => {
-        const dbInstance = req.result;
-        if (!dbInstance.objectStoreNames.contains(FINANCE_IDB_STORE)) {
-          dbInstance.createObjectStore(FINANCE_IDB_STORE);
-        }
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
-    } catch {
-      resolve(null);
-    }
-  });
-}
-
-async function idbGetFinance(key: string): Promise<any | null> {
-  const dbInstance = await openFinanceIdb();
-  if (!dbInstance) return null;
-  return new Promise((resolve) => {
-    try {
-      const tx = dbInstance.transaction(FINANCE_IDB_STORE, 'readonly');
-      const store = tx.objectStore(FINANCE_IDB_STORE);
-      const req = store.get(key);
-      req.onsuccess = () => resolve(req.result ?? null);
-      req.onerror = () => resolve(null);
-    } catch {
-      resolve(null);
-    }
-  });
-}
-
-async function idbSetFinance(key: string, value: any): Promise<void> {
-  const dbInstance = await openFinanceIdb();
-  if (!dbInstance) return;
-  return new Promise((resolve) => {
-    try {
-      const tx = dbInstance.transaction(FINANCE_IDB_STORE, 'readwrite');
-      const store = tx.objectStore(FINANCE_IDB_STORE);
-      store.put(value, key);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-    } catch {
-      resolve();
-    }
-  });
-}
 
 export function getDeletedFinanceIds(): Set<string> {
   try {
@@ -664,77 +599,15 @@ function unmarkDeletedFinanceId(id: string) {
 }
 
 export function safeSaveFinanceLocalStorage(key: string, data: any) {
-  memoryFinanceCache[key] = data;
-  idbSetFinance(key, data).catch(() => {});
   if (typeof localStorage === 'undefined') return;
   const serialized = JSON.stringify(data);
   try {
     localStorage.setItem(key, serialized);
-    return;
   } catch {
     try {
-      localStorage.removeItem('hb_cached_events');
-      localStorage.removeItem('hb_cached_villages');
-      localStorage.removeItem('hb_cached_teams');
-      localStorage.removeItem('hb_cached_home_poster');
-      localStorage.removeItem('hb_cached_qr_members');
-      localStorage.removeItem('hb_cached_donation_info');
-      localStorage.removeItem('hb_custom_logo');
       localStorage.removeItem('hope_bokeo_ai_chat_history');
       localStorage.setItem(key, serialized);
-      return;
-    } catch {
-      // If still exceeding 5MB localStorage limit (while IndexedDB & memoryFinanceCache hold full Base64),
-      // use static /uploads/ paths for historical items that already have static files in public/uploads
-      if (Array.isArray(data)) {
-        const defMap = new Map<string, string>();
-        for (const d of initialDefaultFinanceData.distributions) {
-          if (d.id && d.evidenceUrl && d.evidenceUrl.startsWith('/uploads/')) {
-            defMap.set(String(d.id), d.evidenceUrl);
-          }
-        }
-        for (const d of initialDefaultFinanceData.donations) {
-          if (d.id && d.evidenceUrl && d.evidenceUrl.startsWith('/uploads/')) {
-            defMap.set(String(d.id), d.evidenceUrl);
-          }
-        }
-        try {
-          const compact = data.map((item: any) => {
-            if (
-              item &&
-              item.id &&
-              typeof item.evidenceUrl === 'string' &&
-              item.evidenceUrl.startsWith('data:image/') &&
-              defMap.has(String(item.id))
-            ) {
-              return { ...item, evidenceUrl: defMap.get(String(item.id)) };
-            }
-            return item;
-          });
-          localStorage.setItem(key, JSON.stringify(compact));
-          return;
-        } catch {
-          // Final guaranteed fallback: strip bulky data:image/ strings in localStorage ONLY
-          // so new recipient metadata is ALWAYS persisted in localStorage, while IndexedDB keeps the full Base64!
-          try {
-            const ultraCompact = data.map((item: any) => {
-              if (
-                item &&
-                typeof item.evidenceUrl === 'string' &&
-                item.evidenceUrl.startsWith('data:image/')
-              ) {
-                return {
-                  ...item,
-                  evidenceUrl: (item.id && defMap.get(String(item.id))) || '',
-                };
-              }
-              return item;
-            });
-            localStorage.setItem(key, JSON.stringify(ultraCompact));
-          } catch {}
-        }
-      }
-    }
+    } catch {}
   }
 }
 
@@ -744,11 +617,9 @@ export function mergeFinanceRecordPair(base: any, incoming: any) {
   const baseTime = String(base.updatedAt || base.createdAt || '');
   const incTime = String(incoming.updatedAt || incoming.createdAt || '');
   const newer = incTime >= baseTime ? { ...base, ...incoming } : { ...incoming, ...base };
-  // Preserve non-empty evidenceUrl if one side has an empty string and the other has a valid slip
   if (!newer.evidenceUrl && (incoming.evidenceUrl || base.evidenceUrl)) {
     newer.evidenceUrl = incoming.evidenceUrl || base.evidenceUrl;
   }
-  // If the record does NOT have a static file in initialDefaultFinanceData, prefer Base64 data:image/
   if (
     typeof newer.evidenceUrl === 'string' &&
     newer.evidenceUrl.startsWith('/uploads/')
@@ -762,10 +633,14 @@ export function mergeFinanceRecordPair(base: any, incoming: any) {
   return newer;
 }
 
-export async function loadFinanceData() {
+/**
+ * Loads finance baseline + local cache, and optionally reads from Cloud Firestore.
+ * When `skipFirestoreRead: true` is passed (used on mount when `onSnapshot` listeners are active),
+ * performs 0 Firestore `getDocs` calls so `onSnapshot` is the single reader.
+ */
+export async function loadFinanceData(options?: { skipFirestoreRead?: boolean }) {
   const deletedIds = getDeletedFinanceIds();
 
-  // 1. Check local storage, in-memory, & IndexedDB cache for instant offline access & newly saved items
   let cachedDonations: any[] = [];
   let cachedDistributions: any[] = [];
   let cachedSettings: any = null;
@@ -778,8 +653,6 @@ export async function loadFinanceData() {
         if (parsed.some((d: any) => d.id === 'don_20260805_001')) {
           localStorage.removeItem('hb_cached_donations');
           localStorage.removeItem('hb_cached_distributions');
-          cachedDonations = [];
-          cachedDistributions = [];
         } else {
           cachedDonations = Array.isArray(parsed) ? parsed : [];
         }
@@ -794,46 +667,10 @@ export async function loadFinanceData() {
     }
   } catch {}
 
-  let idbDonations: any[] = [];
-  let idbDistributions: any[] = [];
-  try {
-    const [idbDon, idbDist] = await Promise.all([
-      idbGetFinance('hb_cached_donations'),
-      idbGetFinance('hb_cached_distributions'),
-    ]);
-    if (Array.isArray(idbDon)) idbDonations = idbDon;
-    if (Array.isArray(idbDist)) idbDistributions = idbDist;
-  } catch {}
-
-  const memDonations = Array.isArray(memoryFinanceCache['hb_cached_donations'])
-    ? memoryFinanceCache['hb_cached_donations']
-    : [];
-  const memDistributions = Array.isArray(memoryFinanceCache['hb_cached_distributions'])
-    ? memoryFinanceCache['hb_cached_distributions']
-    : [];
-
-  let apiDonations: any[] = [];
-  let apiDistributions: any[] = [];
-  let apiSettings: any = null;
-
-  // 2. Fetch from backend /api/finance-data (disk ledger backup)
-  try {
-    const res = await fetch('/api/finance-data');
-    if (res.ok) {
-      const json = await res.json();
-      if (json.success) {
-        apiDonations = Array.isArray(json.donations) ? json.donations : [];
-        apiDistributions = Array.isArray(json.distributions) ? json.distributions : [];
-        apiSettings = json.financeSettings || null;
-      }
-    }
-  } catch {}
-
-  // 3. Read from Firestore (online or cache) with strict timeout
   let fsDonations: any[] = [];
   let fsDistributions: any[] = [];
   let fsSettings: any = null;
-  if (!isFirestoreReadQuotaExceeded()) {
+  if (!options?.skipFirestoreRead && !isFirestoreReadQuotaExceeded()) {
     try {
       const [donSnap, distSnap, settingsSnap] = await withFirestoreTimeout(
         Promise.all([
@@ -841,7 +678,7 @@ export async function loadFinanceData() {
           getDocs(collection(db, DISTRIBUTIONS_COL)),
           getDoc(doc(db, CONFIG_COL, 'financeSettings')),
         ]),
-        2500
+        6000
       );
       fsDonations = donSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
       fsDistributions = distSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -853,18 +690,9 @@ export async function loadFinanceData() {
     }
   }
 
-  // Merge all sources (Default Baseline + Disk API + LocalStorage + IndexedDB + Memory + Firestore)
-  // so existing historical batches and newly added records are NEVER cut off even when Firestore read quota is exceeded!
-  const mergeAllSources = (
-    defaultList: any[],
-    apiList: any[],
-    cacheList: any[],
-    idbList: any[],
-    memList: any[],
-    fsList: any[]
-  ) => {
+  const mergeSources = (defaultList: any[], cacheList: any[], fsList: any[]) => {
     const map = new Map<string, any>();
-    for (const list of [defaultList, apiList, cacheList, idbList, memList, fsList]) {
+    for (const list of [defaultList, cacheList, fsList]) {
       if (!Array.isArray(list)) continue;
       for (const item of list) {
         if (item && item.id && !deletedIds.has(String(item.id))) {
@@ -880,24 +708,18 @@ export async function loadFinanceData() {
     );
   };
 
-  const finalDonations = mergeAllSources(
+  const finalDonations = mergeSources(
     initialDefaultFinanceData.donations,
-    apiDonations,
     cachedDonations,
-    idbDonations,
-    memDonations,
     fsDonations
   );
-  const finalDistributions = mergeAllSources(
+  const finalDistributions = mergeSources(
     initialDefaultFinanceData.distributions,
-    apiDistributions,
     cachedDistributions,
-    idbDistributions,
-    memDistributions,
     fsDistributions
   );
   const finalSettings =
-    cachedSettings || apiSettings || fsSettings || initialDefaultFinanceData.financeSettings;
+    fsSettings || cachedSettings || initialDefaultFinanceData.financeSettings;
 
   safeSaveFinanceLocalStorage('hb_cached_donations', finalDonations);
   safeSaveFinanceLocalStorage('hb_cached_distributions', finalDistributions);
@@ -911,294 +733,160 @@ export async function loadFinanceData() {
 }
 
 export async function saveFinanceSettingsToFirestore(settings: { emergencyReservePercent: number }) {
-  safeSaveFinanceLocalStorage('hb_cached_finance_settings', settings);
-
   try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 5000);
-    await fetch('/api/save-finance-settings', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(settings),
-      signal: ctrl.signal,
-    });
-    clearTimeout(timer);
-  } catch {}
-
-  try {
-    await withFirestoreTimeout(
-      setDoc(doc(db, CONFIG_COL, 'financeSettings'), sanitizeForFirestore(settings), { merge: true }),
-      2000
-    );
-  } catch (e) {
-    console.warn('Firestore setDoc notice for financeSettings:', e);
+    await setDoc(doc(db, CONFIG_COL, 'financeSettings'), sanitizeForFirestore(settings), { merge: true });
+    safeSaveFinanceLocalStorage('hb_cached_finance_settings', settings);
+  } catch (err) {
+    throw new Error(formatFirestoreErrorMessage(err));
   }
 }
 
 export async function saveDonationTransactionToFirestore(item: any) {
   const docId = item.id || `don_${Date.now()}`;
   const nowIso = new Date().toISOString();
-  const rawBase64Evidence =
-    typeof item.evidenceUrl === 'string' && item.evidenceUrl.startsWith('data:image/')
-      ? item.evidenceUrl
-      : null;
-  let payload = { ...item, id: docId, updatedAt: nowIso };
+
+  // Compress evidence slip to width <= 800px, JPEG 0.6, < 100KB (~120,000 base64 chars) before saving to Firebase
+  let compressedEvidence = typeof item.evidenceUrl === 'string' ? item.evidenceUrl.trim() : '';
+  if (compressedEvidence.startsWith('data:image/')) {
+    compressedEvidence = await compressSlipImage(compressedEvidence);
+  }
+
+  const payload = {
+    ...item,
+    id: docId,
+    evidenceUrl: compressedEvidence,
+    updatedAt: nowIso,
+  };
+
+  try {
+    await setDoc(doc(db, DONATIONS_COL, docId), sanitizeForFirestore(payload), { merge: true });
+  } catch (err) {
+    throw new Error(formatFirestoreErrorMessage(err));
+  }
+
   unmarkDeletedFinanceId(docId);
 
-  let idbExisting: any[] = [];
   try {
-    const idbRes = await idbGetFinance('hb_cached_donations');
-    if (Array.isArray(idbRes)) idbExisting = idbRes;
-  } catch {}
-
-  const updateLocalDonationsCache = (record: any) => {
-    try {
-      const deletedIds = getDeletedFinanceIds();
-      const map = new Map<string, any>();
-      for (const def of initialDefaultFinanceData.donations) {
-        if (def && def.id && !deletedIds.has(String(def.id))) {
-          map.set(String(def.id), def);
-        }
+    const deletedIds = getDeletedFinanceIds();
+    const map = new Map<string, any>();
+    for (const def of initialDefaultFinanceData.donations) {
+      if (def && def.id && !deletedIds.has(String(def.id))) {
+        map.set(String(def.id), def);
       }
-      if (typeof localStorage !== 'undefined') {
-        const donRaw = localStorage.getItem('hb_cached_donations');
-        if (donRaw) {
-          const parsed = JSON.parse(donRaw);
-          if (Array.isArray(parsed)) {
-            for (const x of parsed) {
-              if (x && x.id && !deletedIds.has(String(x.id))) {
-                map.set(String(x.id), mergeFinanceRecordPair(map.get(String(x.id)), x));
-              }
+    }
+    if (typeof localStorage !== 'undefined') {
+      const donRaw = localStorage.getItem('hb_cached_donations');
+      if (donRaw) {
+        const parsed = JSON.parse(donRaw);
+        if (Array.isArray(parsed)) {
+          for (const x of parsed) {
+            if (x && x.id && !deletedIds.has(String(x.id))) {
+              map.set(String(x.id), mergeFinanceRecordPair(map.get(String(x.id)), x));
             }
           }
         }
       }
-      for (const x of idbExisting) {
-        if (x && x.id && !deletedIds.has(String(x.id))) {
-          map.set(String(x.id), mergeFinanceRecordPair(map.get(String(x.id)), x));
-        }
-      }
-      const memList = memoryFinanceCache['hb_cached_donations'];
-      if (Array.isArray(memList)) {
-        for (const x of memList) {
-          if (x && x.id && !deletedIds.has(String(x.id))) {
-            map.set(String(x.id), mergeFinanceRecordPair(map.get(String(x.id)), x));
-          }
-        }
-      }
-      map.set(String(docId), record);
-      const arr = Array.from(map.values()).sort((a, b) =>
-        String(b.createdAt || b.date || '').localeCompare(String(a.createdAt || a.date || ''))
-      );
-      safeSaveFinanceLocalStorage('hb_cached_donations', arr);
-    } catch {}
-  };
-
-  // 1. Update localStorage & IndexedDB cache immediately
-  updateLocalDonationsCache(payload);
-
-  // 2. Dispatch & await server backend for disk persistence
-  try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 4000);
-    const res = await fetch('/api/save-donation', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal: ctrl.signal,
-    });
-    clearTimeout(timer);
-    if (res.ok) {
-      const json = await res.json();
-      if (json.success && json.donation) {
-        payload = {
-          ...payload,
-          ...json.donation,
-          updatedAt: nowIso,
-          ...(rawBase64Evidence ? { evidenceUrl: rawBase64Evidence } : {}),
-        };
-        updateLocalDonationsCache(payload);
-      }
     }
-  } catch {}
-
-  // 3. Persist to Firestore (non-blocking timeout so UI never hangs)
-  try {
-    await withFirestoreTimeout(
-      setDoc(doc(db, DONATIONS_COL, docId), sanitizeForFirestore(payload), { merge: true }),
-      2000
+    map.set(String(docId), payload);
+    const arr = Array.from(map.values()).sort((a, b) =>
+      String(b.createdAt || b.date || '').localeCompare(String(a.createdAt || a.date || ''))
     );
-  } catch (e) {
-    console.warn('Firestore setDoc notice for donation transaction:', e);
-  }
+    safeSaveFinanceLocalStorage('hb_cached_donations', arr);
+  } catch {}
 
   return payload;
 }
 
 export async function deleteDonationTransactionFromFirestore(id: string) {
+  try {
+    await deleteDoc(doc(db, DONATIONS_COL, id));
+  } catch (err) {
+    throw new Error(formatFirestoreErrorMessage(err));
+  }
+
   markDeletedFinanceIds([id]);
   try {
-    const memList = Array.isArray(memoryFinanceCache['hb_cached_donations'])
-      ? memoryFinanceCache['hb_cached_donations']
-      : [];
-    let storageList: any[] = [];
     if (typeof localStorage !== 'undefined') {
       const donRaw = localStorage.getItem('hb_cached_donations');
-      if (donRaw) storageList = JSON.parse(donRaw) || [];
+      const storageList = donRaw ? JSON.parse(donRaw) || [] : [];
+      const filtered = (Array.isArray(storageList) ? storageList : []).filter((x: any) => x.id !== id);
+      safeSaveFinanceLocalStorage('hb_cached_donations', filtered);
     }
-    const base = memList.length >= storageList.length ? memList : storageList;
-    const filtered = (Array.isArray(base) ? base : []).filter((x: any) => x.id !== id);
-    safeSaveFinanceLocalStorage('hb_cached_donations', filtered);
   } catch {}
-
-  try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 3000);
-    await fetch('/api/delete-donation', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id }),
-      signal: ctrl.signal,
-    });
-    clearTimeout(timer);
-  } catch {}
-
-  try {
-    await withFirestoreTimeout(deleteDoc(doc(db, DONATIONS_COL, id)), 2000);
-  } catch (e) {
-    console.warn('Firestore deleteDoc notice for donation transaction:', e);
-  }
 }
 
 export async function saveTeamDistributionToFirestore(item: any) {
   const docId = item.id || `dist_${Date.now()}`;
   const nowIso = new Date().toISOString();
-  const rawBase64Evidence =
-    typeof item.evidenceUrl === 'string' && item.evidenceUrl.startsWith('data:image/')
-      ? item.evidenceUrl
-      : null;
-  let payload = { ...item, id: docId, updatedAt: nowIso };
+
+  // Compress evidence slip to width <= 800px, JPEG 0.6, < 100KB (~120,000 base64 chars) before saving to Firebase
+  let compressedEvidence = typeof item.evidenceUrl === 'string' ? item.evidenceUrl.trim() : '';
+  if (compressedEvidence.startsWith('data:image/')) {
+    compressedEvidence = await compressSlipImage(compressedEvidence);
+  }
+
+  const payload = {
+    ...item,
+    id: docId,
+    evidenceUrl: compressedEvidence,
+    updatedAt: nowIso,
+  };
+
+  try {
+    await setDoc(doc(db, DISTRIBUTIONS_COL, docId), sanitizeForFirestore(payload), { merge: true });
+  } catch (err) {
+    throw new Error(formatFirestoreErrorMessage(err));
+  }
+
   unmarkDeletedFinanceId(docId);
 
-  let idbExisting: any[] = [];
   try {
-    const idbRes = await idbGetFinance('hb_cached_distributions');
-    if (Array.isArray(idbRes)) idbExisting = idbRes;
-  } catch {}
-
-  const updateLocalDistributionsCache = (record: any) => {
-    try {
-      const deletedIds = getDeletedFinanceIds();
-      const map = new Map<string, any>();
-      for (const def of initialDefaultFinanceData.distributions) {
-        if (def && def.id && !deletedIds.has(String(def.id))) {
-          map.set(String(def.id), def);
-        }
+    const deletedIds = getDeletedFinanceIds();
+    const map = new Map<string, any>();
+    for (const def of initialDefaultFinanceData.distributions) {
+      if (def && def.id && !deletedIds.has(String(def.id))) {
+        map.set(String(def.id), def);
       }
-      if (typeof localStorage !== 'undefined') {
-        const distRaw = localStorage.getItem('hb_cached_distributions');
-        if (distRaw) {
-          const parsed = JSON.parse(distRaw);
-          if (Array.isArray(parsed)) {
-            for (const x of parsed) {
-              if (x && x.id && !deletedIds.has(String(x.id))) {
-                map.set(String(x.id), mergeFinanceRecordPair(map.get(String(x.id)), x));
-              }
+    }
+    if (typeof localStorage !== 'undefined') {
+      const distRaw = localStorage.getItem('hb_cached_distributions');
+      if (distRaw) {
+        const parsed = JSON.parse(distRaw);
+        if (Array.isArray(parsed)) {
+          for (const x of parsed) {
+            if (x && x.id && !deletedIds.has(String(x.id))) {
+              map.set(String(x.id), mergeFinanceRecordPair(map.get(String(x.id)), x));
             }
           }
         }
       }
-      for (const x of idbExisting) {
-        if (x && x.id && !deletedIds.has(String(x.id))) {
-          map.set(String(x.id), mergeFinanceRecordPair(map.get(String(x.id)), x));
-        }
-      }
-      const memList = memoryFinanceCache['hb_cached_distributions'];
-      if (Array.isArray(memList)) {
-        for (const x of memList) {
-          if (x && x.id && !deletedIds.has(String(x.id))) {
-            map.set(String(x.id), mergeFinanceRecordPair(map.get(String(x.id)), x));
-          }
-        }
-      }
-      map.set(String(docId), record);
-      const arr = Array.from(map.values()).sort((a, b) =>
-        String(b.createdAt || b.transferDate || '').localeCompare(String(a.createdAt || a.transferDate || ''))
-      );
-      safeSaveFinanceLocalStorage('hb_cached_distributions', arr);
-    } catch {}
-  };
-
-  // 1. Update localStorage & IndexedDB cache immediately
-  updateLocalDistributionsCache(payload);
-
-  // 2. Dispatch & await server backend for disk persistence
-  try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 4000);
-    const res = await fetch('/api/save-distribution', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal: ctrl.signal,
-    });
-    clearTimeout(timer);
-    if (res.ok) {
-      const json = await res.json();
-      if (json.success && json.distribution) {
-        payload = {
-          ...payload,
-          ...json.distribution,
-          updatedAt: nowIso,
-          ...(rawBase64Evidence ? { evidenceUrl: rawBase64Evidence } : {}),
-        };
-        updateLocalDistributionsCache(payload);
-      }
     }
-  } catch {}
-
-  // 3. Persist to Firestore (non-blocking timeout so UI never hangs)
-  try {
-    await withFirestoreTimeout(
-      setDoc(doc(db, DISTRIBUTIONS_COL, docId), sanitizeForFirestore(payload), { merge: true }),
-      2000
+    map.set(String(docId), payload);
+    const arr = Array.from(map.values()).sort((a, b) =>
+      String(b.createdAt || b.transferDate || '').localeCompare(String(a.createdAt || a.transferDate || ''))
     );
-  } catch (e) {
-    console.warn('Firestore setDoc notice for team distribution:', e);
-  }
+    safeSaveFinanceLocalStorage('hb_cached_distributions', arr);
+  } catch {}
 
   return payload;
 }
 
 export async function deleteTeamDistributionFromFirestore(id: string) {
+  try {
+    await deleteDoc(doc(db, DISTRIBUTIONS_COL, id));
+  } catch (err) {
+    throw new Error(formatFirestoreErrorMessage(err));
+  }
+
   markDeletedFinanceIds([id]);
   try {
-    const memList = Array.isArray(memoryFinanceCache['hb_cached_distributions'])
-      ? memoryFinanceCache['hb_cached_distributions']
-      : [];
-    let storageList: any[] = [];
     if (typeof localStorage !== 'undefined') {
       const distRaw = localStorage.getItem('hb_cached_distributions');
-      if (distRaw) storageList = JSON.parse(distRaw) || [];
+      const storageList = distRaw ? JSON.parse(distRaw) || [] : [];
+      const filtered = (Array.isArray(storageList) ? storageList : []).filter((x: any) => x.id !== id);
+      safeSaveFinanceLocalStorage('hb_cached_distributions', filtered);
     }
-    const base = memList.length >= storageList.length ? memList : storageList;
-    const filtered = (Array.isArray(base) ? base : []).filter((x: any) => x.id !== id);
-    safeSaveFinanceLocalStorage('hb_cached_distributions', filtered);
   } catch {}
-
-  try {
-    await fetch('/api/delete-distribution', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id }),
-    });
-  } catch {}
-
-  try {
-    await withFirestoreTimeout(deleteDoc(doc(db, DISTRIBUTIONS_COL, id)), 2000);
-  } catch (e) {
-    console.warn('Firestore deleteDoc notice for team distribution:', e);
-  }
 }
 
 export async function deleteBatchDistributionsFromFirestore(batchId: string, itemIds?: string[], batchName?: string) {
@@ -1206,52 +894,38 @@ export async function deleteBatchDistributionsFromFirestore(batchId: string, ite
   const idSet = new Set(ids);
   const removedIds: string[] = [...ids];
 
+  let storageList: any[] = [];
   try {
-    const memList = Array.isArray(memoryFinanceCache['hb_cached_distributions'])
-      ? memoryFinanceCache['hb_cached_distributions']
-      : [];
-    let storageList: any[] = [];
     if (typeof localStorage !== 'undefined') {
       const distRaw = localStorage.getItem('hb_cached_distributions');
       if (distRaw) storageList = JSON.parse(distRaw) || [];
     }
-    const base = memList.length >= storageList.length ? memList : storageList;
-    const filtered = (Array.isArray(base) ? base : []).filter((x: any) => {
-      const shouldRemove =
-        idSet.has(x.id) ||
-        (batchId && (x.batchId === batchId || x.batchName === batchId)) ||
-        (batchName && (x.batchName === batchName || x.batchId === batchName));
-      if (shouldRemove && x.id) {
-        removedIds.push(x.id);
-        return false;
-      }
-      return true;
-    });
-    safeSaveFinanceLocalStorage('hb_cached_distributions', filtered);
   } catch {}
 
-  markDeletedFinanceIds(removedIds);
+  const filtered = (Array.isArray(storageList) ? storageList : []).filter((x: any) => {
+    const shouldRemove =
+      idSet.has(x.id) ||
+      (batchId && (x.batchId === batchId || x.batchName === batchId)) ||
+      (batchName && (x.batchName === batchName || x.batchId === batchName));
+    if (shouldRemove && x.id) {
+      removedIds.push(x.id);
+      return false;
+    }
+    return true;
+  });
 
+  const uniqueRemovedIds = Array.from(new Set(removedIds)).filter(Boolean);
   try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 3000);
-    await fetch('/api/delete-batch', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ batchId, ids: Array.from(new Set(removedIds)), batchName }),
-      signal: ctrl.signal,
-    });
-    clearTimeout(timer);
-  } catch {}
-
-  for (const id of Array.from(new Set(removedIds))) {
-    try {
-      await withFirestoreTimeout(deleteDoc(doc(db, DISTRIBUTIONS_COL, id)), 1500);
-    } catch {}
+    await Promise.all(uniqueRemovedIds.map((id) => deleteDoc(doc(db, DISTRIBUTIONS_COL, id))));
+  } catch (err) {
+    throw new Error(formatFirestoreErrorMessage(err));
   }
+
+  markDeletedFinanceIds(uniqueRemovedIds);
+  safeSaveFinanceLocalStorage('hb_cached_distributions', filtered);
 }
 
-export async function loadFinanceQrMembers() {
+export async function loadFinanceQrMembers(options?: { skipFirestoreRead?: boolean }) {
   const defaultList = (initialDefaultFinanceQrMembers as any[]) || [];
   let cachedQr: any[] = [];
   try {
@@ -1286,8 +960,7 @@ export async function loadFinanceQrMembers() {
     return Array.from(map.values());
   };
 
-  // 1. Prioritize live Cloud Firestore first when quota is available
-  if (!isFirestoreReadQuotaExceeded()) {
+  if (!options?.skipFirestoreRead && !isFirestoreReadQuotaExceeded()) {
     try {
       const snap = await getDocs(collection(db, FINANCE_QR_MEMBERS_COL));
       const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -1305,23 +978,6 @@ export async function loadFinanceQrMembers() {
     }
   }
 
-  // 2. Fallback to server backend if Firestore collection was empty or quota exceeded
-  try {
-    const res = await fetch('/api/finance-qr-members');
-    if (res.ok) {
-      const json = await res.json();
-      if (json.success && Array.isArray(json.qrMembers) && json.qrMembers.length > 0) {
-        const merged = mergeWithDefaults(json.qrMembers);
-        try {
-          if (typeof localStorage !== 'undefined') {
-            localStorage.setItem('hb_cached_qr_members', JSON.stringify(merged));
-          }
-        } catch {}
-        return merged;
-      }
-    }
-  } catch {}
-
   const finalResult = mergeWithDefaults(cachedQr);
   try {
     if (typeof localStorage !== 'undefined') {
@@ -1334,68 +990,60 @@ export async function loadFinanceQrMembers() {
 export async function saveFinanceQrMemberToFirestore(item: any) {
   const docId = item.id || `fq_${Date.now()}`;
 
-  let existingData: any = {};
-  if (!isFirestoreReadQuotaExceeded()) {
-    try {
-      const snap = await getDoc(doc(db, FINANCE_QR_MEMBERS_COL, docId));
-      if (snap.exists()) {
-        existingData = snap.data() || {};
-      }
-    } catch (e: any) {
-      markFirestoreQuotaExceeded(e);
-    }
+  let qrUrl = typeof item.financeQrUrl === 'string' ? item.financeQrUrl.trim() : '';
+  if (qrUrl.startsWith('data:image/')) {
+    qrUrl = await compressSlipImage(qrUrl);
+  }
+  let imgUrl = typeof item.imageUrl === 'string' ? item.imageUrl.trim() : '';
+  if (imgUrl.startsWith('data:image/')) {
+    imgUrl = await compressSlipImage(imgUrl);
   }
 
-  const payload = {
-    ...existingData,
+  const payload: Record<string, any> = {
     ...item,
     id: docId,
     updatedAt: new Date().toISOString(),
-    financeQrUrl: (item.financeQrUrl && item.financeQrUrl.trim() !== '')
-      ? item.financeQrUrl.trim()
-      : (existingData.financeQrUrl || ''),
-    imageUrl: (item.imageUrl && item.imageUrl.trim() !== '')
-      ? item.imageUrl.trim()
-      : (existingData.imageUrl || ''),
-    bankAccountNumber: (item.bankAccountNumber && item.bankAccountNumber.trim() !== '')
-      ? item.bankAccountNumber.trim()
-      : (existingData.bankAccountNumber || ''),
-    bankName: (item.bankName && item.bankName.trim() !== '')
-      ? item.bankName.trim()
-      : (existingData.bankName || 'BCEL One'),
-    bankAccountName: (item.bankAccountName && item.bankAccountName.trim() !== '')
-      ? item.bankAccountName.trim()
-      : (existingData.bankAccountName || existingData.name || item.name || ''),
   };
+  if (qrUrl) payload.financeQrUrl = qrUrl;
+  if (imgUrl) payload.imageUrl = imgUrl;
+  if (typeof item.bankAccountNumber === 'string' && item.bankAccountNumber.trim() !== '') {
+    payload.bankAccountNumber = item.bankAccountNumber.trim();
+  }
+  if (typeof item.bankName === 'string' && item.bankName.trim() !== '') {
+    payload.bankName = item.bankName.trim();
+  }
+  if (typeof item.bankAccountName === 'string' && item.bankAccountName.trim() !== '') {
+    payload.bankAccountName = item.bankAccountName.trim();
+  }
+
+  try {
+    await setDoc(doc(db, FINANCE_QR_MEMBERS_COL, docId), sanitizeForFirestore(payload), { merge: true });
+  } catch (err) {
+    throw new Error(formatFirestoreErrorMessage(err));
+  }
 
   try {
     if (typeof localStorage !== 'undefined') {
       const raw = localStorage.getItem('hb_cached_qr_members');
       const list = raw ? JSON.parse(raw) : [];
       const idx = list.findIndex((x: any) => x.id === docId);
-      if (idx >= 0) list[idx] = payload;
+      if (idx >= 0) list[idx] = { ...list[idx], ...payload };
       else list.push(payload);
       localStorage.setItem('hb_cached_qr_members', JSON.stringify(list));
     }
   } catch {}
-
-  fetch('/api/save-finance-qr-member', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  }).catch(() => {});
-
-  try {
-    await setDoc(doc(db, FINANCE_QR_MEMBERS_COL, docId), sanitizeForFirestore(payload), { merge: true });
-  } catch (e) {
-    console.warn('Firestore setDoc notice for QR member:', e);
-  }
 
   return payload;
 }
 
 export async function deleteFinanceQrMemberFromFirestore(id: string) {
   if (!id) return;
+  try {
+    await deleteDoc(doc(db, FINANCE_QR_MEMBERS_COL, id));
+  } catch (err) {
+    throw new Error(formatFirestoreErrorMessage(err));
+  }
+
   try {
     if (typeof localStorage !== 'undefined') {
       const raw = localStorage.getItem('hb_cached_qr_members');
@@ -1404,15 +1052,6 @@ export async function deleteFinanceQrMemberFromFirestore(id: string) {
       localStorage.setItem('hb_cached_qr_members', JSON.stringify(filtered));
     }
   } catch {}
-
-  fetch('/api/delete-finance-qr-member', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id }),
-  }).catch(() => {});
-
-  try {
-    await deleteDoc(doc(db, FINANCE_QR_MEMBERS_COL, id));
-  } catch {}
 }
+
 

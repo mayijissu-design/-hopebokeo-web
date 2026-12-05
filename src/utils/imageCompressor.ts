@@ -145,11 +145,11 @@ export const compressImageFile = (
             let dataUrl = jpgCanvas.toDataURL('image/jpeg', currentQuality);
 
             let attempts = 0;
-            while (dataUrl.length > maxStringLength && attempts < 4) {
+            while (dataUrl.length > maxStringLength && attempts < 5) {
               attempts++;
               width = Math.round(width * 0.8);
               height = Math.round(height * 0.8);
-              currentQuality = Math.max(0.65, currentQuality - 0.07);
+              currentQuality = Math.max(0.35, currentQuality - 0.08);
 
               const iterCanvas = document.createElement('canvas');
               iterCanvas.width = Math.max(60, width);
@@ -174,11 +174,11 @@ export const compressImageFile = (
         let dataUrl = encodeCanvasWithAlpha(canvas, currentQuality);
 
         let attempts = 0;
-        while (dataUrl.length > maxStringLength && attempts < 4) {
+        while (dataUrl.length > maxStringLength && attempts < 5) {
           attempts++;
           width = Math.round(width * 0.78);
           height = Math.round(height * 0.78);
-          currentQuality = Math.max(0.65, currentQuality - 0.08);
+          currentQuality = Math.max(0.35, currentQuality - 0.08);
 
           const iterCanvas = document.createElement('canvas');
           iterCanvas.width = Math.max(60, width);
@@ -252,7 +252,7 @@ export const shrinkBase64DataUrl = (
       resolve(dataUrl || '');
       return;
     }
-    if (dataUrl.length <= maxStringLength) {
+    if (dataUrl.length <= maxStringLength && dataUrl.startsWith('data:image/jpeg')) {
       resolve(dataUrl);
       return;
     }
@@ -313,11 +313,11 @@ export const shrinkBase64DataUrl = (
         : canvas.toDataURL('image/jpeg', currentQuality);
 
       let attempts = 0;
-      while (result.length > maxStringLength && attempts < 4) {
+      while (result.length > maxStringLength && attempts < 5) {
         attempts++;
         width = Math.round(width * 0.8);
         height = Math.round(height * 0.8);
-        currentQuality = Math.max(0.6, currentQuality - 0.07);
+        currentQuality = Math.max(0.35, currentQuality - 0.08);
 
         const iterCanvas = document.createElement('canvas');
         iterCanvas.width = Math.max(60, width);
@@ -349,6 +349,21 @@ export const shrinkBase64DataUrl = (
     img.src = dataUrl;
   });
 };
+
+/**
+ * Compresses an evidence slip image (File or data:image/... URL) to:
+ * - width/dimension <= 800px
+ * - JPEG quality 0.6
+ * - strictly < 100KB (base64 string length <= 120,000 chars ≈ 88KB binary)
+ */
+export async function compressSlipImage(input: File | string): Promise<string> {
+  if (!input) return '';
+  if (typeof input === 'string') {
+    if (!input.startsWith('data:image')) return input;
+    return await shrinkBase64DataUrl(input, 800, 0.6, 120000, false);
+  }
+  return await compressImageFile(input, 800, 0.6, 120000, false);
+}
 
 /**
  * Emergency compressor for any document object to guarantee it strictly fits Firestore 1MB limits
@@ -390,34 +405,7 @@ async function convertBase64ToUploadUrl(base64Str: string, namePrefix = 'poster'
     return base64Str;
   }
 
-  // 1. Try server endpoint ONLY when not on a static host (e.g. skip on hopebokeo.org / Netlify)
-  if (!isStaticHostEnv()) {
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 2200);
-      const res = await fetch('/api/upload-file', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          base64Data: base64Str,
-          fileName: `${namePrefix}_${Date.now()}`,
-        }),
-        signal: controller.signal,
-      });
-      clearTimeout(timeoutId);
-      const contentType = res.headers.get('content-type') || '';
-      if (res.ok && contentType.includes('application/json')) {
-        const data = await res.json();
-        if (data.success && data.url) {
-          return data.url;
-        }
-      }
-    } catch {
-      // Backend offline or static hosting
-    }
-  }
-
-  // 2. Direct Cloud Firestore uploaded_files (with built-in timeout and compact data URL fallback)
+  // Direct Cloud Firestore uploaded_files (compatible with Netlify static hosting without server disk)
   try {
     return await saveBase64ToFirestoreUploadedFiles(base64Str, namePrefix);
   } catch (firestoreErr) {

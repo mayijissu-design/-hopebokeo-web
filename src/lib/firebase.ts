@@ -51,9 +51,15 @@ try {
 
 export const db = dbInstance;
 
-const WRITE_QUOTA_KEY = 'hb_fs_write_quota_cooldown_until';
 const READ_QUOTA_KEY = 'hb_fs_read_quota_cooldown_until';
-const QUOTA_COOLDOWN_MS = 15 * 60 * 1000; // 15 minutes cooldown when daily free quota is exhausted
+const QUOTA_COOLDOWN_MS = 10 * 60 * 1000; // 10 minutes read cooldown when daily free read quota is exhausted
+
+// Clean up any legacy write-quota lock from sessionStorage that previously blocked writes
+try {
+  if (typeof sessionStorage !== 'undefined') {
+    sessionStorage.removeItem('hb_fs_write_quota_cooldown_until');
+  }
+} catch {}
 
 function getStoredCooldown(key: string): number {
   try {
@@ -73,14 +79,10 @@ function setStoredCooldown(key: string, until: number): void {
   } catch {}
 }
 
-let writeQuotaCooldownUntil = getStoredCooldown(WRITE_QUOTA_KEY);
 let readQuotaCooldownUntil = getStoredCooldown(READ_QUOTA_KEY);
-let networkDisabledForQuota = false;
 
 export function isFirestoreWriteQuotaExhausted(): boolean {
-  if (Date.now() < writeQuotaCooldownUntil) return true;
-  writeQuotaCooldownUntil = getStoredCooldown(WRITE_QUOTA_KEY);
-  return Date.now() < writeQuotaCooldownUntil;
+  return false;
 }
 
 export function isFirestoreQuotaExhaustedError(err: unknown): boolean {
@@ -93,53 +95,52 @@ export function isFirestoreQuotaExhaustedError(err: unknown): boolean {
   );
 }
 
-function tripWriteQuotaCircuitBreaker(): void {
-  writeQuotaCooldownUntil = Date.now() + QUOTA_COOLDOWN_MS;
-  setStoredCooldown(WRITE_QUOTA_KEY, writeQuotaCooldownUntil);
-  if (!networkDisabledForQuota) {
-    networkDisabledForQuota = true;
-    // Halts Firestore's internal WriteStream exponential-backoff retry loop immediately
-    disableNetwork(dbInstance).catch(() => {});
+export function formatFirestoreErrorMessage(err: unknown, lang: string = 'lo'): string {
+  const rawMsg = String((err as any)?.message || (err as any)?.code || err || 'Unknown Firebase error');
+  if (isFirestoreQuotaExhaustedError(err)) {
+    return lang === 'lo'
+      ? 'ບັນທຶກລົງ Firebase ບໍ່ສຳເລັດ: ໂຄຕ້າ Firebase Firestore ເຕັມແລ້ວ (Quota Exceeded / resource-exhausted). ກະລຸນາລໍຖ້າໂຄຕ້າຣີເຊັດ ຫຼື ອັບເກຣດແພັກເກັດ Firebase.'
+      : 'Firebase save failed: Firestore quota exceeded (resource-exhausted).';
   }
+  if (rawMsg.includes('permission-denied') || rawMsg.includes('PERMISSION_DENIED')) {
+    return lang === 'lo'
+      ? 'ບັນທຶກລົງ Firebase ບໍ່ສຳເລັດ: ບໍ່ມີສິດການເຂົ້າເຖິງຖານຂໍ້ມູນ (Permission Denied).'
+      : 'Firebase save failed: Permission denied.';
+  }
+  if (rawMsg.includes('exceeds the maximum allowed size') || rawMsg.includes('too large') || rawMsg.includes('invalid-argument')) {
+    return lang === 'lo'
+      ? 'ບັນທຶກລົງ Firebase ບໍ່ສຳເລັດ: ຂະໜາດຂໍ້ມູນ ຫຼື ຮູບພາບໃຫຍ່ເກີນຂີດຈຳກັດຂອງ Firestore.'
+      : 'Firebase save failed: Document or image size exceeds Firestore limit.';
+  }
+  if (rawMsg.includes('timed out')) {
+    return lang === 'lo'
+      ? 'ບັນທຶກລົງ Firebase ບໍ່ສຳເລັດ: ການເຊື່ອມຕໍ່ Firebase ໝົດເວລາ (Timeout) ຫຼື ໂຄຕ້າ Firebase ອາດເຕັມ.'
+      : 'Firebase save failed: Connection to Firestore timed out (or quota exhausted).';
+  }
+  return lang === 'lo'
+    ? `ບັນທຶກລົງ Firebase ບໍ່ສຳເລັດ: ${rawMsg}`
+    : `Firebase save failed: ${rawMsg}`;
 }
 
 function tripReadQuotaCircuitBreaker(): void {
   readQuotaCooldownUntil = Date.now() + QUOTA_COOLDOWN_MS;
   setStoredCooldown(READ_QUOTA_KEY, readQuotaCooldownUntil);
-  if (!networkDisabledForQuota) {
-    networkDisabledForQuota = true;
-    disableNetwork(dbInstance).catch(() => {});
-  }
-}
-
-// If sessionStorage already recorded a quota exhaustion in this session, keep Firestore network disabled
-if (Date.now() < writeQuotaCooldownUntil || Date.now() < readQuotaCooldownUntil) {
-  networkDisabledForQuota = true;
-  disableNetwork(dbInstance).catch(() => {});
 }
 
 /**
- * Quota-safe wrapper around Firestore `setDoc`.
- * - Short-circuits immediately if daily free-tier write quota is exhausted.
- * - Enforces a 2.5s timeout; if Firestore's WriteStream hangs (which happens when the server
- *   returns RESOURCE_EXHAUSTED and the SDK enters exponential backoff), trips the circuit breaker
- *   and calls `disableNetwork` so the SDK stops retrying in the background.
+ * Strict wrapper around Firestore `setDoc`.
+ * Never swallows errors: if Firestore rejects the write or times out after 12s,
+ * rejects with an explicit Error so the UI can alert the user instead of faking success.
  */
 export async function setDoc<AppModelType = DocumentData, DbModelType extends DocumentData = DocumentData>(
   reference: DocumentReference<AppModelType, DbModelType>,
   data: any,
   options?: SetOptions
 ): Promise<void> {
-  if (isFirestoreWriteQuotaExhausted()) {
-    return;
-  }
-
-  return new Promise<void>((resolve) => {
+  return new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
-      // WriteStream did not acknowledge within 2.5s (likely backing off due to quota exhaustion)
-      tripWriteQuotaCircuitBreaker();
-      resolve();
-    }, 2500);
+      reject(new Error('Firestore write timed out after 12000ms (network offline or Firebase quota exhausted)'));
+    }, 12000);
 
     const writePromise = options
       ? rawSetDoc(reference, data, options)
@@ -152,29 +153,22 @@ export async function setDoc<AppModelType = DocumentData, DbModelType extends Do
       })
       .catch((err) => {
         clearTimeout(timer);
-        if (isFirestoreQuotaExhaustedError(err)) {
-          tripWriteQuotaCircuitBreaker();
-        }
-        resolve();
+        reject(err);
       });
   });
 }
 
 /**
- * Quota-safe wrapper around Firestore `deleteDoc`.
+ * Strict wrapper around Firestore `deleteDoc`.
+ * Rejects on failure or timeout so callers can surface the error to the user.
  */
 export async function deleteDoc<AppModelType = DocumentData, DbModelType extends DocumentData = DocumentData>(
   reference: DocumentReference<AppModelType, DbModelType>
 ): Promise<void> {
-  if (isFirestoreWriteQuotaExhausted()) {
-    return;
-  }
-
-  return new Promise<void>((resolve) => {
+  return new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
-      tripWriteQuotaCircuitBreaker();
-      resolve();
-    }, 2500);
+      reject(new Error('Firestore delete timed out after 12000ms'));
+    }, 12000);
 
     rawDeleteDoc(reference)
       .then(() => {
@@ -183,10 +177,7 @@ export async function deleteDoc<AppModelType = DocumentData, DbModelType extends
       })
       .catch((err) => {
         clearTimeout(timer);
-        if (isFirestoreQuotaExhaustedError(err)) {
-          tripWriteQuotaCircuitBreaker();
-        }
-        resolve();
+        reject(err);
       });
   });
 }

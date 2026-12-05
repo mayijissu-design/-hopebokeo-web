@@ -177,7 +177,7 @@ export const FilterPanel: React.FC<FilterPanelProps> = ({
               filter: `brightness(${Math.max(20, 100 - posterDim * 0.75)}%)`,
             }}
             onError={handleImageErrorWithFirestore(
-              'https://images.unsplash.com/photo-1544717305-2782549b5136?q=80&w=1600'
+              '/uploads/home_poster_banner.jpg'
             )}
           />
           <div

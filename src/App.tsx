@@ -71,9 +71,100 @@ function shouldAcceptRemoteUpdate(remoteUpdatedAt?: string, localUpdatedAt?: str
   return rTime >= lTime;
 }
 
+function isPlaceholderUnsplashUrl(url?: string): boolean {
+  if (!url || typeof url !== 'string') return false;
+  return (
+    url.includes('photo-1544717305-2782549b5136') ||
+    url.includes('photo-1511632765486-a01980e01a18') ||
+    url.includes('photo-1529156069898-49953e39b3ac') ||
+    url.includes('photo-1542601906990-b4d3fb778b09')
+  );
+}
+
+function sanitizeClientEvents(list: any[]): EventData[] {
+  const defaultEvents = (initialDefaultData?.events as EventData[]) || [];
+  return (list || []).map((e: any) => {
+    const def = defaultEvents.find(
+      (d) =>
+        d.id === e.id ||
+        (d.titleEn && e.titleEn && d.titleEn === e.titleEn) ||
+        (d.title && e.title && d.title === e.title)
+    );
+    let cover = normalizeUploadUrl(
+      e.imageUrl || (Array.isArray(e.imageUrls) ? e.imageUrls[0] : '') || ''
+    );
+    if ((!cover || isPlaceholderUnsplashUrl(cover)) && def?.imageUrl) {
+      cover = normalizeUploadUrl(def.imageUrl);
+    }
+    const rawImageUrls =
+      Array.isArray(e.imageUrls) && e.imageUrls.length > 0
+        ? e.imageUrls
+            .map((u: string) => normalizeUploadUrl(u))
+            .filter((u: string) => Boolean(u) && !isPlaceholderUnsplashUrl(u))
+        : [];
+    const finalImageUrls =
+      rawImageUrls.length > 0
+        ? rawImageUrls
+        : Array.isArray(def?.imageUrls) && def.imageUrls.length > 0
+        ? def.imageUrls.map((u) => normalizeUploadUrl(u))
+        : cover
+        ? [cover]
+        : [];
+
+    return {
+      ...e,
+      imageUrl: cover || finalImageUrls[0] || '',
+      imageUrls: finalImageUrls,
+      monthlyReports: Array.isArray(e.monthlyReports)
+        ? e.monthlyReports.map((r: any) => {
+            const rCover = normalizeUploadUrl(
+              r.imageUrl || (Array.isArray(r.imageUrls) ? r.imageUrls[0] : '') || ''
+            );
+            const rUrls =
+              Array.isArray(r.imageUrls) && r.imageUrls.length > 0
+                ? r.imageUrls.map((u: string) => normalizeUploadUrl(u))
+                : rCover
+                ? [rCover]
+                : [];
+            return {
+              ...r,
+              imageUrl: rCover,
+              imageUrls: rUrls,
+            };
+          })
+        : [],
+    } as EventData;
+  });
+}
+
+function sanitizeClientTeams(list: any[]): TeamMember[] {
+  const defaultTeams = (initialDefaultData?.teams as TeamMember[]) || [];
+  return (list || []).map((t: any) => {
+    const def = defaultTeams.find(
+      (d) =>
+        d.id === t.id ||
+        (d.name && t.name && d.name.trim().toLowerCase() === t.name.trim().toLowerCase())
+    );
+    let imgUrl = normalizeUploadUrl(t.imageUrl || '');
+    if ((!imgUrl || imgUrl.includes('photo-1534528741775-53994a69daeb')) && def?.imageUrl) {
+      imgUrl = normalizeUploadUrl(def.imageUrl);
+    }
+    let qrUrl = normalizeUploadUrl(t.financeQrUrl || '');
+    if (!qrUrl && def?.financeQrUrl) {
+      qrUrl = normalizeUploadUrl(def.financeQrUrl);
+    }
+    return {
+      ...t,
+      imageUrl: imgUrl || t.imageUrl || '',
+      financeQrUrl: qrUrl || t.financeQrUrl || '',
+    } as TeamMember;
+  });
+}
+
 function safeCacheEvents(events: EventData[]) {
   try {
-    const sanitized = events.map((e) => {
+    const cleanList = sanitizeClientEvents(events);
+    const sanitized = cleanList.map((e) => {
       const cover = e.imageUrl || (Array.isArray(e.imageUrls) ? e.imageUrls[0] : '') || '';
       return {
         ...e,
@@ -122,17 +213,41 @@ function sanitizeClientHomePoster(raw?: HomePoster): HomePoster | undefined {
 
   if (
     !poster.bokeoImageUrl ||
-    poster.bokeoImageUrl.includes('photo-1542601906990-b4d3fb778b09')
+    isPlaceholderUnsplashUrl(poster.bokeoImageUrl)
   ) {
     poster.bokeoImageUrl =
-      defaultPoster?.bokeoImageUrl ||
-      '/uploads/416848893_1441279663411460_5205317115984311446_n__1__jpg_1788632235891_514.jpg';
+      normalizeUploadUrl(defaultPoster?.bokeoImageUrl) ||
+      '/uploads/1c0582fe-1926-4909-ae76-ccbce555eb63_1789145722843_999.jpg';
   } else {
     poster.bokeoImageUrl = normalizeUploadUrl(poster.bokeoImageUrl);
   }
 
-  if (poster.aboutHeroImageUrl) {
+  if (!poster.aboutHeroImageUrl || isPlaceholderUnsplashUrl(poster.aboutHeroImageUrl)) {
+    poster.aboutHeroImageUrl =
+      normalizeUploadUrl(defaultPoster?.aboutHeroImageUrl) || '/uploads/home_poster_banner.jpg';
+  } else {
     poster.aboutHeroImageUrl = normalizeUploadUrl(poster.aboutHeroImageUrl);
+  }
+
+  if (!poster.insightsImageUrl || isPlaceholderUnsplashUrl(poster.insightsImageUrl)) {
+    poster.insightsImageUrl =
+      normalizeUploadUrl(defaultPoster?.insightsImageUrl) || '/uploads/home_poster_banner.jpg';
+  } else {
+    poster.insightsImageUrl = normalizeUploadUrl(poster.insightsImageUrl);
+  }
+
+  if (!poster.prayerBgImageUrl || isPlaceholderUnsplashUrl(poster.prayerBgImageUrl)) {
+    poster.prayerBgImageUrl =
+      normalizeUploadUrl(defaultPoster?.prayerBgImageUrl) || '/uploads/home_poster_banner.jpg';
+  } else {
+    poster.prayerBgImageUrl = normalizeUploadUrl(poster.prayerBgImageUrl);
+  }
+
+  if (!poster.imageUrl || isPlaceholderUnsplashUrl(poster.imageUrl)) {
+    poster.imageUrl =
+      normalizeUploadUrl(defaultPoster?.imageUrl) || '/uploads/home_poster_banner.jpg';
+  } else {
+    poster.imageUrl = normalizeUploadUrl(poster.imageUrl);
   }
 
   if (!poster.upcomingEventImageUrl) {
@@ -150,10 +265,12 @@ function sanitizeClientHomePoster(raw?: HomePoster): HomePoster | undefined {
     if (poster.imageUrl) {
       poster.imageUrls = [normalizeUploadUrl(poster.imageUrl)];
     } else if (defaultPoster?.imageUrls && defaultPoster.imageUrls.length > 0) {
-      poster.imageUrls = defaultPoster.imageUrls;
+      poster.imageUrls = defaultPoster.imageUrls.map((u) => normalizeUploadUrl(u));
     }
   } else {
-    poster.imageUrls = poster.imageUrls.map((u) => normalizeUploadUrl(u));
+    poster.imageUrls = poster.imageUrls
+      .map((u) => normalizeUploadUrl(u))
+      .map((u) => (isPlaceholderUnsplashUrl(u) ? '/uploads/home_poster_banner.jpg' : u));
     if (!poster.imageUrl && poster.imageUrls[0]) {
       poster.imageUrl = poster.imageUrls[0];
     }
@@ -190,7 +307,7 @@ function sanitizeClientVillages(list: any[]): Village[] {
     const rawLeaders = Number(v.leaders) || 0;
     let imgUrl = normalizeUploadUrl(v.imageUrl || '');
     if (!imgUrl && def?.imageUrl) {
-      imgUrl = def.imageUrl;
+      imgUrl = normalizeUploadUrl(def.imageUrl);
     }
     return {
       ...v,
@@ -443,20 +560,20 @@ export default function App() {
       const cached = localStorage.getItem('hb_cached_events');
       if (cached) {
         const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) return sanitizeClientEvents(parsed);
       }
     } catch {}
-    return (initialDefaultData?.events as EventData[]) || [];
+    return sanitizeClientEvents((initialDefaultData?.events as EventData[]) || []);
   });
   const [teams, setTeams] = useState<TeamMember[]>(() => {
     try {
       const cached = localStorage.getItem('hb_cached_teams');
       if (cached) {
         const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) return sanitizeClientTeams(parsed);
       }
     } catch {}
-    return (initialDefaultData?.teams as TeamMember[]) || [];
+    return sanitizeClientTeams((initialDefaultData?.teams as TeamMember[]) || []);
   });
   const [homePoster, setHomePoster] = useState<HomePoster | undefined>(() => {
     try {
@@ -587,12 +704,21 @@ export default function App() {
     donationInfo: false,
   });
 
-  // Fetch Ministry Data silently in the background from Server API (/api/ministry-data) and Cloud Firestore
+  // Manual sync callback for network recovery (relies on active onSnapshot listeners; only fetches if no snapshot has hydrated yet)
   const fetchMinistryData = useCallback(async () => {
-    let serverResponded = false;
+    const allHydrated =
+      hasFirestoreSnapshotRef.current.villages &&
+      hasFirestoreSnapshotRef.current.events &&
+      hasFirestoreSnapshotRef.current.teams &&
+      hasFirestoreSnapshotRef.current.homePoster &&
+      hasFirestoreSnapshotRef.current.donationInfo;
+    if (allHydrated || isFirestoreReadQuotaExceeded()) {
+      return;
+    }
 
-    const applyIncomingData = (sourceData: any, isFromServerApi: boolean) => {
-      if (!sourceData) return;
+    try {
+      const sourceData = await loadFirestoreData();
+      if (!sourceData || !sourceData.fromFirestore) return;
 
       if (Array.isArray(sourceData.villages) && sourceData.villages.length > 0) {
         const cleanVillages = sanitizeClientVillages(sourceData.villages);
@@ -607,23 +733,25 @@ export default function App() {
       }
 
       if (Array.isArray(sourceData.events) && sourceData.events.length > 0) {
+        const cleanEvents = sanitizeClientEvents(sourceData.events);
         setEvents((prev) => {
-          if (JSON.stringify(prev) === JSON.stringify(sourceData.events)) return prev;
+          if (JSON.stringify(prev) === JSON.stringify(cleanEvents)) return prev;
           try {
-            safeCacheEvents(sourceData.events);
+            safeCacheEvents(cleanEvents);
           } catch {}
-          return sourceData.events;
+          return cleanEvents;
         });
       }
 
       if (Array.isArray(sourceData.teams) && sourceData.teams.length > 0) {
+        const cleanTeams = sanitizeClientTeams(sourceData.teams);
         setTeams((prev) => {
-          const nextStr = JSON.stringify(sourceData.teams);
+          const nextStr = JSON.stringify(cleanTeams);
           if (JSON.stringify(prev) === nextStr) return prev;
           try {
             localStorage.setItem('hb_cached_teams', nextStr);
           } catch {}
-          return sourceData.teams;
+          return cleanTeams;
         });
       }
 
@@ -635,28 +763,19 @@ export default function App() {
         } catch {}
 
         const remotePoster = sanitizeClientHomePoster(sourceData.homePoster as HomePoster);
-        if (remotePoster) {
-          if (shouldAcceptRemoteUpdate(remotePoster.updatedAt, localPoster?.updatedAt)) {
-            setHomePoster((prev) => {
-              const nextStr = JSON.stringify(remotePoster);
-              if (prev && JSON.stringify(prev) === nextStr) return prev;
-              try {
-                localStorage.setItem('hb_cached_home_poster', nextStr);
-                if (remotePoster.logoUrl && remotePoster.logoUrl !== prev?.logoUrl) {
-                  localStorage.setItem('hb_custom_logo', remotePoster.logoUrl);
-                  window.dispatchEvent(new CustomEvent('hb_logo_updated', { detail: remotePoster.logoUrl }));
-                }
-              } catch {}
-              return remotePoster;
-            });
-          } else if (isFromServerApi && localPoster) {
-            // Local browser has newer unsynced changes — push them to server so all other visitors get them
-            fetch('/api/save-home-poster', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ homePoster: localPoster }),
-            }).catch(() => {});
-          }
+        if (remotePoster && shouldAcceptRemoteUpdate(remotePoster.updatedAt, localPoster?.updatedAt)) {
+          setHomePoster((prev) => {
+            const nextStr = JSON.stringify(remotePoster);
+            if (prev && JSON.stringify(prev) === nextStr) return prev;
+            try {
+              localStorage.setItem('hb_cached_home_poster', nextStr);
+              if (remotePoster.logoUrl && remotePoster.logoUrl !== prev?.logoUrl) {
+                localStorage.setItem('hb_custom_logo', remotePoster.logoUrl);
+                window.dispatchEvent(new CustomEvent('hb_logo_updated', { detail: remotePoster.logoUrl }));
+              }
+            } catch {}
+            return remotePoster;
+          });
         }
       }
 
@@ -690,12 +809,6 @@ export default function App() {
             } catch {}
             return cleanDonationInfo;
           });
-        } else if (isFromServerApi && localDonation) {
-          fetch('/api/save-donation-info', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(localDonation),
-          }).catch(() => {});
         }
       }
 
@@ -731,30 +844,6 @@ export default function App() {
           }
         }
       }
-    };
-
-    try {
-      // 1. Primary sync via server ledger API (/api/ministry-data)
-      try {
-        const res = await fetch(`/api/ministry-data?t=${Date.now()}`, { cache: 'no-store' });
-        if (res.ok) {
-          const apiData = await res.json();
-          if (apiData && apiData.success) {
-            serverResponded = true;
-            applyIncomingData(apiData, true);
-          }
-        }
-      } catch {
-        // Server API not reachable (e.g., pure static hosting) — fall back to Firestore below
-      }
-
-      // 2. Fallback / supplement via Cloud Firestore if read quota is available
-      if (!serverResponded && !isFirestoreReadQuotaExceeded()) {
-        const fsData = await loadFirestoreData();
-        if (fsData && fsData.fromFirestore) {
-          applyIncomingData(fsData, false);
-        }
-      }
     } catch {
       // Silent background sync
     }
@@ -771,6 +860,7 @@ export default function App() {
         siteCustomShareUrl: poster.siteCustomShareUrl ?? effectiveAccess.siteCustomShareUrl,
         updatedAt: new Date().toISOString(),
       };
+      await saveHomePosterToFirestore(stampedPoster);
       setHomePoster(stampedPoster);
       try {
         localStorage.setItem('hb_cached_home_poster', JSON.stringify(stampedPoster));
@@ -783,33 +873,6 @@ export default function App() {
         }
       } catch {}
       triggerSyncIndicator();
-
-      const apiPromise = fetch('/api/save-home-poster', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ homePoster: stampedPoster }),
-      })
-        .then(async (res) => {
-          if (res.ok) {
-            const data = await res.json();
-            if (data?.homePoster) {
-              const cleanServerPoster = sanitizeClientHomePoster(data.homePoster);
-              if (cleanServerPoster) {
-                setHomePoster(cleanServerPoster);
-                try {
-                  localStorage.setItem('hb_cached_home_poster', JSON.stringify(cleanServerPoster));
-                } catch {}
-              }
-            }
-          }
-        })
-        .catch(() => {});
-
-      const fsPromise = saveHomePosterToFirestore(stampedPoster).catch((e) =>
-        console.warn('Client firestore saveHomePoster notice:', e)
-      );
-
-      await Promise.allSettled([apiPromise, fsPromise]);
     } catch (err) {
       setIsSyncing(false);
       console.error('Save poster error:', err);
@@ -824,35 +887,12 @@ export default function App() {
         ...info,
         updatedAt: new Date().toISOString(),
       };
+      await saveDonationInfoToFirestore(stampedInfo);
       setDonationInfo(stampedInfo);
       try {
         localStorage.setItem('hb_cached_donation_info', JSON.stringify(stampedInfo));
       } catch {}
       triggerSyncIndicator();
-
-      const apiPromise = fetch('/api/save-donation-info', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(stampedInfo),
-      })
-        .then(async (res) => {
-          if (res.ok) {
-            const data = await res.json();
-            if (data?.donationInfo) {
-              setDonationInfo(data.donationInfo);
-              try {
-                localStorage.setItem('hb_cached_donation_info', JSON.stringify(data.donationInfo));
-              } catch {}
-            }
-          }
-        })
-        .catch(() => {});
-
-      const fsPromise = saveDonationInfoToFirestore(stampedInfo).catch((e) =>
-        console.warn('Client firestore saveDonationInfo notice:', e)
-      );
-
-      await Promise.allSettled([apiPromise, fsPromise]);
     } catch (err) {
       setIsSyncing(false);
       console.error('Save donation info error:', err);
@@ -881,104 +921,8 @@ export default function App() {
     }, 1200);
   };
 
-  // Real-time multi-user synchronization (Server-Sent Events + Periodic Poll + Cloud Firestore)
+  // Real-time multi-user synchronization via single Cloud Firestore onSnapshot subscription per collection (no polling loop)
   useEffect(() => {
-    fetchMinistryData();
-
-    // 1. Server-Sent Events (SSE) stream for instant cross-browser/cross-device real-time updates
-    let eventSource: EventSource | null = null;
-    try {
-      eventSource = new EventSource('/api/realtime-stream');
-      eventSource.onmessage = (event) => {
-        try {
-          const msg = JSON.parse(event.data);
-          if (!msg || msg.type !== 'update') return;
-
-          if (msg.section === 'homePoster' && msg.payload) {
-            const cleanPoster = sanitizeClientHomePoster(msg.payload as HomePoster);
-            if (cleanPoster) {
-              setHomePoster((prev) => {
-                const nextStr = JSON.stringify(cleanPoster);
-                if (prev && JSON.stringify(prev) === nextStr) return prev;
-                try {
-                  localStorage.setItem('hb_cached_home_poster', nextStr);
-                  if (cleanPoster.logoUrl && cleanPoster.logoUrl !== prev?.logoUrl) {
-                    localStorage.setItem('hb_custom_logo', cleanPoster.logoUrl);
-                    window.dispatchEvent(new CustomEvent('hb_logo_updated', { detail: cleanPoster.logoUrl }));
-                  }
-                } catch {}
-                return cleanPoster;
-              });
-            }
-          } else if (msg.section === 'donationInfo' && msg.payload) {
-            setDonationInfo((prev) => {
-              const nextStr = JSON.stringify(msg.payload);
-              if (prev && JSON.stringify(prev) === nextStr) return prev;
-              try {
-                localStorage.setItem('hb_cached_donation_info', nextStr);
-              } catch {}
-              return msg.payload;
-            });
-          } else if (msg.section === 'villages' && Array.isArray(msg.payload)) {
-            const cleanVillages = sanitizeClientVillages(msg.payload);
-            setVillages((prev) => {
-              const nextStr = JSON.stringify(cleanVillages);
-              if (JSON.stringify(prev) === nextStr) return prev;
-              try {
-                localStorage.setItem('hb_cached_villages', nextStr);
-              } catch {}
-              return cleanVillages;
-            });
-          } else if (msg.section === 'events' && Array.isArray(msg.payload)) {
-            setEvents((prev) => {
-              if (JSON.stringify(prev) === JSON.stringify(msg.payload)) return prev;
-              try {
-                safeCacheEvents(msg.payload);
-              } catch {}
-              return msg.payload;
-            });
-          } else if (msg.section === 'teams' && Array.isArray(msg.payload)) {
-            setTeams((prev) => {
-              const nextStr = JSON.stringify(msg.payload);
-              if (JSON.stringify(prev) === nextStr) return prev;
-              try {
-                localStorage.setItem('hb_cached_teams', nextStr);
-              } catch {}
-              return msg.payload;
-            });
-          } else if (msg.section === 'globalSettings' && msg.payload) {
-            const g = msg.payload;
-            if (typeof g.autoThemeEnabled === 'boolean') setAutoThemeEnabled((prev) => (prev === g.autoThemeEnabled ? prev : g.autoThemeEnabled));
-            if (typeof g.autoThemeStart === 'string' && g.autoThemeStart) setAutoThemeStart((prev) => (prev === g.autoThemeStart ? prev : g.autoThemeStart));
-            if (typeof g.autoThemeEnd === 'string' && g.autoThemeEnd) setAutoThemeEnd((prev) => (prev === g.autoThemeEnd ? prev : g.autoThemeEnd));
-            if (typeof g.logoUrl === 'string' && g.logoUrl) {
-              try {
-                const existingLogo = localStorage.getItem('hb_custom_logo');
-                if (existingLogo !== g.logoUrl) {
-                  localStorage.setItem('hb_custom_logo', g.logoUrl);
-                  window.dispatchEvent(new CustomEvent('hb_logo_updated', { detail: g.logoUrl }));
-                }
-              } catch {}
-            }
-          }
-        } catch {}
-      };
-    } catch {}
-
-    // 2. Silent background sync when tab regains visibility or every 15 seconds
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        fetchMinistryData();
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    const syncInterval = setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        fetchMinistryData();
-      }
-    }, 15000);
-
-    // 3. Cloud Firestore real-time listeners (when read quota is available)
     let unsubVillages: (() => void) | undefined;
     let unsubEvents: (() => void) | undefined;
     let unsubTeams: (() => void) | undefined;
@@ -1023,7 +967,9 @@ export default function App() {
         unsubEvents = onSnapshot(collection(db, 'events'), (snapshot) => {
           if (!snapshot.empty) {
             hasFirestoreSnapshotRef.current.events = true;
-            const list = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as EventData));
+            const list = sanitizeClientEvents(
+              snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as EventData))
+            );
             setEvents((prev) => {
               if (JSON.stringify(prev) === JSON.stringify(list)) return prev;
               try { safeCacheEvents(list); } catch {}
@@ -1035,7 +981,9 @@ export default function App() {
         unsubTeams = onSnapshot(collection(db, 'teams'), (snapshot) => {
           if (!snapshot.empty) {
             hasFirestoreSnapshotRef.current.teams = true;
-            const list = snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as TeamMember));
+            const list = sanitizeClientTeams(
+              snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as TeamMember))
+            );
             setTeams((prev) => {
               const nextStr = JSON.stringify(list);
               if (JSON.stringify(prev) === nextStr) return prev;
@@ -1137,12 +1085,9 @@ export default function App() {
     }
 
     return () => {
-      if (eventSource) eventSource.close();
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      clearInterval(syncInterval);
       cleanupFirestoreListeners();
     };
-  }, [fetchMinistryData]);
+  }, []);
 
   // Filtered Villages according to Slicers & Time Range & Calendar Date Pickers
   const filteredVillages = useMemo(() => {
@@ -1374,7 +1319,7 @@ export default function App() {
       setIsSyncing(true);
       let saved = updatedTeam;
       try {
-        saved = await saveTeamToFirestore(updatedTeam);
+        saved = (await saveTeamToFirestore(updatedTeam)) as TeamMember;
       } catch (e) {
         console.warn('Client firestore saveTeam notice:', e);
       }

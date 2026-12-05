@@ -201,7 +201,7 @@
     {
       "needs": "",
       "id": "V4929",
-      "imageUrl": "/uploads/imageUrl_1793870735423_802.jpg",
+      "imageUrl": "/uploads/village_v4929_a6ec7e7494.jpg",
       "hidden": false,
       "leaders": 1,
       "believers": 5,
@@ -375,14 +375,14 @@
       "rowId": 4,
       "titleEn": "Discipleship & Pastoral Care",
       "docUrls": [],
-      "imageUrl": "/uploads/imageUrl_1793870735427_755.jpg",
+      "imageUrl": "/uploads/event_e103_cover_59844e2480.jpg",
       "docUrl": "",
       "titleTh": "การเลี้ยงดูและการบัวระบัติรักษา (อภิบาล)",
       "date": "2026-07-15",
       "videoUrl": "",
       "hidden": false,
       "imageUrls": [
-        "/uploads/imageUrls_0_1793870735429_714.jpg"
+        "/uploads/event_e103_0_59844e2480.jpg"
       ],
       "monthlyReports": [],
       "descriptionTh": "สำแดงความรักของพระเจ้าผ่านการเยี่ยมเยียนและสามัคคีธรรม เราศึกษาพระคัมภีร์ อธิษฐานปลดปล่อย ช่วยงานชาวบ้าน เช่น การเก็บเกี่ยว และหนุนใจพี่น้องที่ถูกข่มเหง",
@@ -395,11 +395,11 @@
       "title": "ວຽກງານເດັກ ແລະ ຊາວໜຸ່ມ",
       "monthlyReports": [],
       "descriptionTh": "สร้างอนาคตคริสตจักรผ่านค่ายฟื้นฟูเยาวชน และทำพันธกิจเด็กโดยสอนภาษาลาวและพระคัมภีร์ให้เด็กกำพร้าและเด็กด้อยโอกาส เพื่อพัฒนาพวกเขาทั้งร่างกายและจิตวิญญาณ",
-      "imageUrl": "/uploads/imageUrl_1793870735431_504.jpg",
+      "imageUrl": "/uploads/event_e761_cover_eb0417ab55.jpg",
       "description": "ສ້າງອະນາຄົດຄຣິສຕະຈັກຜ່ານຄ້າຍຟື້ນຟູຊາວໜຸ່ມ ແລະ ເຮັດພັນທະກິດເດັກ ໂດຍສອນພາສາລາວ ແລະ ພຣະຄຳພີໃຫ້ເດັກກຳພ້າແລະເດັກດ້ອຍໂອກາດ ເພື່ອພັດທະນາພວກເຂົາທັງຮ່າງກາຍແລະຈິດວິນຍານ.",
       "videoUrl": "",
       "imageUrls": [
-        "/uploads/imageUrls_0_1793870735433_555.jpg"
+        "/uploads/event_e761_0_eb0417ab55.jpg"
       ],
       "rowId": 1788358645600,
       "docUrl": "",
@@ -413,7 +413,7 @@
     {
       "id": "E972",
       "descriptionEn": "For stability in our ministry, we meet with local leaders regularly to build relationships. Our core goal is to mentor and equip them so they grow strong and can lead their own Christian communities.",
-      "imageUrl": "/uploads/imageUrl_1793870735434_35.jpg",
+      "imageUrl": "/uploads/event_e972_cover_961b9158fd.jpg",
       "hidden": false,
       "monthlyReports": [
         {
@@ -455,7 +455,7 @@
       "title": "ການພັດທະນາຜູ້ນຳ",
       "titleTh": "การพัฒนาผู้นำ",
       "imageUrls": [
-        "/uploads/imageUrls_0_1793870735436_528.jpg"
+        "/uploads/event_e972_0_961b9158fd.jpg"
       ]
     }
   ],
@@ -501,14 +501,14 @@
     {
       "id": "t_1787587260190",
       "bankName": "BCEL One",
-      "imageUrl": "/uploads/imageUrl_1793870735437_733.jpg",
+      "imageUrl": "/uploads/team_sayvon_photo_5ae1052093.jpg",
       "rowId": 1787587260190,
       "roleEn": "Life group leader",
       "bankAccountName": "Sayvon",
       "email": "",
       "bio": "",
       "role": "ຜູດູແລກຸ່ມ",
-      "financeQrUrl": "/uploads/financeQrUrl_1793870735438_945.jpg",
+      "financeQrUrl": "/uploads/team_sayvon_qr_130fbc9d37.jpg",
       "bioTh": "",
       "bioEn": "",
       "bankAccountNumber": "",
@@ -519,7 +519,7 @@
     },
     {
       "id": "t_1787587311761",
-      "financeQrUrl": "/uploads/financeQrUrl_1793870735439_623.jpg",
+      "financeQrUrl": "/uploads/team_khou_qr_64e88733d2.jpg",
       "hidden": true,
       "roleTh": "",
       "phone": "",
@@ -527,7 +527,7 @@
       "bankAccountNumber": "",
       "bioEn": "",
       "role": "ຜູ້ດູແລກຸມ",
-      "imageUrl": "/uploads/imageUrl_1793870735440_131.jpg",
+      "imageUrl": "/uploads/team_khou_photo_54aab6ca63.jpg",
       "bankName": "BCEL One",
       "bioTh": "",
       "roleEn": "LG leader",
@@ -544,7 +544,7 @@
       "rowId": 1787587362219,
       "roleEn": "Group Leader",
       "name": "Phonexay",
-      "financeQrUrl": "/uploads/financeQrUrl_1793870735441_321.jpg",
+      "financeQrUrl": "/uploads/team_phonexay_qr_8840e4f3e5.jpg",
       "imageUrl": "",
       "phone": "",
       "bankName": "BCEL One",
@@ -560,7 +560,7 @@
       "role": "ຜູ້ດູແລກຸ່ມ",
       "rowId": 1787587435987,
       "email": "",
-      "imageUrl": "/uploads/imageUrl_1793870735442_880.jpg",
+      "imageUrl": "/uploads/team_oudomphone_photo_dfb9af8152.jpg",
       "roleEn": "Group leader",
       "bioTh": "",
       "bio": "",
@@ -578,7 +578,7 @@
       "id": "t_1787587557269",
       "bankAccountNumber": "",
       "phone": "",
-      "imageUrl": "/uploads/imageUrl_1793870735442_116.jpg",
+      "imageUrl": "/uploads/team_phard_photo_24fe45ea80.jpg",
       "bankName": "BCEL One",
       "bankAccountName": "Phard",
       "role": "ການເງິນ",
@@ -589,7 +589,7 @@
       "name": "Phard",
       "email": "",
       "bioTh": "",
-      "financeQrUrl": "/uploads/financeQrUrl_1793870735443_352.jpg",
+      "financeQrUrl": "/uploads/team_phard_qr_d94fc5c43d.jpg",
       "roleEn": "Finace",
       "rowId": 1787587557269
     },
@@ -602,7 +602,7 @@
       "email": "Tinvyk88@gmail.com",
       "bioTh": "",
       "bankName": "BCEL One",
-      "imageUrl": "/uploads/imageUrl_1793870735451_897.jpg",
+      "imageUrl": "/uploads/team_justin_photo_d7762b6332.jpg",
       "bankAccountNumber": "",
       "roleEn": "Ministry Leader",
       "bioEn": "",
@@ -621,7 +621,7 @@
       "rowId": 1790221600018,
       "roleEn": "member",
       "phone": "",
-      "financeQrUrl": "/uploads/financeQrUrl_1793870735452_275.jpg",
+      "financeQrUrl": "/uploads/team_pan_panyahak_qr_80275112b1.jpg",
       "imageUrl": "/uploads/WhatsApp_Image_2026-09-24_at_10_46_14_AM_jpeg_1790221598908_532.jpg",
       "bankName": "LDB Bank",
       "name": "Pan PANYAHAK",
@@ -636,9 +636,9 @@
     "title": "Hope is growing in Bokeo.",
     "subtitle": "ແຂວງບໍ່ແກ້ວ",
     "description": "ຮ່ວມເປັນສ່ວນໜຶ່ງໃນການຂັບເຄື່ອນວຽກງານຂອງພຣະເຈົ້າໃນແຂວງບໍ່ແກ້ວ ໂດຍການຕິດຕາມ, ຮ່ວມອະທິຖານ ແລະ ສະໜັບສະໜູນວຽກງານພາກສະໜາມ.",
-    "imageUrl": "/uploads/WhatsApp_Image_2026-11-03_at_9_2_1793775004948_960.jpeg",
+    "imageUrl": "/uploads/home_poster_banner.jpg",
     "imageUrls": [
-      "/uploads/WhatsApp_Image_2026-11-03_at_9_2_1793775004948_960.jpeg"
+      "/uploads/home_poster_banner.jpg"
     ],
     "buttonText": "ເບິ່ງດາສບອດຂໍ້ມູນ",
     "linkUrl": "",
@@ -688,8 +688,8 @@
     ],
     "posterBrightness": 100,
     "bokeoTitle": "HOPE BOKEO",
-    "bokeoImageUrl": "/uploads/WhatsApp_Image_2026-11-03_at_9_2_1793794438798_195.jpg",
-    "insightsImageUrl": "/uploads/WhatsApp_Image_2026-11-03_at_9_2_1793794331680_454.jpg",
+    "bokeoImageUrl": "/uploads/home_poster_banner.jpg",
+    "insightsImageUrl": "/uploads/home_poster_banner.jpg",
     "upcomingEventImageUrl": "/uploads/upcoming_poster_1790760136318.jpg",
     "bokeoDescTh": "<p data-path-to-node=\"2\"><b data-path-to-node=\"2\" data-index-in-node=\"0\">HOPE BOKEO</b> คือครอบครัวของผู้เชื่อและผู้รับใช้ในท้องถิ่นที่รวมตัวกันด้วยการทรงเรียกที่เรียบง่ายแต่ลึกซึ้ง นั่นคือ: การดำเนินชีวิตตามพระบัญญัติและการตอบสนองต่อพระมหาบัญชาทั่วทั้งแขวงบ่อแก้ว เราคือกลุ่มผู้รับใช้ เป็นชุมชนที่อุทิศตนเพื่อสำแดงความรักของพระองค์ออกไปสู่ชุมชนต่างๆ โดยเริ่มจากชุมชนของเราเอง</p><ul data-path-to-node=\"3\"><li><p data-path-to-node=\"3,0,0\"><b data-path-to-node=\"3,0,0\" data-index-in-node=\"0\">ดำเนินชีวิตตามพระบัญญัติข้อใหญ่ (รักพระเจ้าและรักเพื่อนบ้าน)</b>\n<i data-path-to-node=\"3,0,0\" data-index-in-node=\"61\">“จงรักเพื่อนบ้านเหมือนรักตนเอง” (มัทธิว 22:39)</i>\nเราสำแดงความรักนี้ผ่านการรับใช้ในชีวิตจริง ไม่ว่าจะเป็นการลงพื้นที่อธิษฐานเผื่อคนเจ็บป่วย การช่วยเหลืองานในชุมชน การยืนเคียงข้างพี่น้องที่ถูกข่มเหงเพราะความเชื่อ การสอนหนังสือและสร้างกิจกรรมเพื่อพัฒนาเด็กกำพร้า เด็กด้อยโอกาส; เราปรารถนาให้ทุกกิจกรรมของเราสะท้อนถึงพระทัยของพระเยซู</p></li><li><p data-path-to-node=\"3,1,0\"><b data-path-to-node=\"3,1,0\" data-index-in-node=\"0\">ตอบสนองต่อพระมหาบัญชา (จงออกไปสร้างสาวก)</b>\n<i data-path-to-node=\"3,1,0\" data-index-in-node=\"41\">“เหตุฉะนั้น ท่านทั้งหลายจงออกไปและนำชนทุกชาติมาเป็นสาวก...” (มัทธิว 28:19)</i>\nพันธกิจของเราคือการได้เห็นชีวิตถูกเปลี่ยนแปลงโดยข่าวประเสริฐ เราเดินทางไปยังพื้นที่ห่างไกลทุรกันดารเพื่อประกาศข่าวดี จัดพิธีบัพติศมา และตั้งกลุ่มนมัสการตามบ้าน รวมถึงกลุ่มแคร์ใหม่ๆ เพื่อให้ดอกผลเหล่านี้ขยายตัว เรามีการจัดการพบปะผู้นำกลุ่มนมัสการท้องถิ่นในทุกๆ เดือนเพื่อเป็นพี่เลี้ยง ฝึกอบรม และเสริมสร้างผู้นำเหล่านี้ให้สามารถเลี้ยงดูชุมชนของตนเองได้</p></li></ul><p data-path-to-node=\"4\"><b data-path-to-node=\"4\" data-index-in-node=\"0\">นิมิตของเราคือ:</b> เพื่อจะได้เห็นทุกจิตวิญญาณในแขวงบ่อแก้วได้รับการเปลี่ยนแปลงใหม่ในพระคริสต์ ทุกกลุ่มนมัสการเติบโตขึ้นในความเชื่อ และสืบต่อการออกไปสร้างสาวกต่อไป</p>",
     "descriptionEn": "Be a vital part of advancing God’s work in Bokeo Province through tracking, faithful prayer, and supporting field operations.",
@@ -776,7 +776,7 @@
     "bokeoTimelineTitleTh": "จุดเริ่มต้นและการเดินทางของพันธกิจ",
     "hideBokeoTimeline": false,
     "prayerCard3TitleEn": "Provision for families",
-    "prayerBgImageUrl": "/uploads/WhatsApp_Image_2026-08-26_at_1_4_1793794275084_421.jpg",
+    "prayerBgImageUrl": "/uploads/home_poster_banner.jpg",
     "videoBtnText": "ຮັບຊົມເລື່ອງລາວຂອງພວກເຮົາ",
     "upcomingHeight": 20,
     "prayerButtonText": "ເບິ່ງຫົວຂໍ້ອະທິຖານ →",
@@ -1003,7 +1003,7 @@
     "hideAboutHeroPoster": false,
     "aboutWhoWeAreBadge": "ພວກເຮົາແມ່ນໃຜ",
     "aboutHeroVerseRef": "ມັດທາຍ 5:16",
-    "aboutHeroImageUrl": "/uploads/19d5059b-ac15-439a-bd63-02dafad7_1793869383321_500.jpg",
+    "aboutHeroImageUrl": "/uploads/1c0582fe-1926-4909-ae76-ccbce555eb63_1789145722843_999.jpg",
     "aboutHeroBadgeEn": "ABOUT US",
     "aboutWhoWeAreFit": "cover",
     "aboutHeroVerseRefEn": "Matthew 5:16",
