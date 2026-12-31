@@ -18,6 +18,7 @@ import {
   ExternalLink,
   ChevronRight,
   ChevronDown,
+  ChevronUp,
   ChevronsDown,
   ChevronsUp,
   Sparkles,
@@ -251,56 +252,42 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
 
   const [donations, setDonations] = useState<DonationTransaction[]>(() => {
     try {
-      const deletedIds = getDeletedFinanceIds();
-      const map = new Map<string, DonationTransaction>();
-      for (const def of initialDefaultFinanceData.donations || []) {
-        if (def && def.id && !deletedIds.has(String(def.id))) {
-          map.set(String(def.id), def);
-        }
-      }
       if (typeof localStorage !== 'undefined') {
         const cached = localStorage.getItem('hb_cached_donations');
         if (cached) {
           const parsed = JSON.parse(cached);
           if (Array.isArray(parsed)) {
-            for (const item of parsed) {
-              if (item && item.id && !deletedIds.has(String(item.id))) {
-                map.set(String(item.id), mergeFinanceRecordPair(map.get(String(item.id)), item));
-              }
-            }
+            return [...parsed].sort((a, b) => {
+              const tDiff = String((b as any).createdAt || b.date || '').localeCompare(
+                String((a as any).createdAt || a.date || '')
+              );
+              return tDiff !== 0 ? tDiff : String(a.id || '').localeCompare(String(b.id || ''));
+            });
           }
         }
       }
-      return Array.from(map.values());
     } catch {}
-    return initialDefaultFinanceData.donations;
+    return [...initialDefaultFinanceData.donations];
   });
 
   const [distributions, setDistributions] = useState<TeamDistribution[]>(() => {
     try {
-      const deletedIds = getDeletedFinanceIds();
-      const map = new Map<string, TeamDistribution>();
-      for (const def of initialDefaultFinanceData.distributions || []) {
-        if (def && def.id && !deletedIds.has(String(def.id))) {
-          map.set(String(def.id), def);
-        }
-      }
       if (typeof localStorage !== 'undefined') {
         const cached = localStorage.getItem('hb_cached_distributions');
         if (cached) {
           const parsed = JSON.parse(cached);
           if (Array.isArray(parsed)) {
-            for (const item of parsed) {
-              if (item && item.id && !deletedIds.has(String(item.id))) {
-                map.set(String(item.id), mergeFinanceRecordPair(map.get(String(item.id)), item));
-              }
-            }
+            return [...parsed].sort((a, b) => {
+              const tDiff = String((b as any).createdAt || b.transferDate || '').localeCompare(
+                String((a as any).createdAt || a.transferDate || '')
+              );
+              return tDiff !== 0 ? tDiff : String(a.id || '').localeCompare(String(b.id || ''));
+            });
           }
         }
       }
-      return Array.from(map.values());
     } catch {}
-    return initialDefaultFinanceData.distributions;
+    return [...initialDefaultFinanceData.distributions];
   });
 
   const [currency, setCurrency] = useState<'₭' | '$' | '฿'>('₭');
@@ -462,35 +449,34 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
 
   const [previewSlipUrl, setPreviewSlipUrl] = useState<string | null>(null);
 
+  const sortDonationsList = (list: DonationTransaction[]) =>
+    [...list].sort((a, b) => {
+      const tDiff = String((b as any).createdAt || b.date || '').localeCompare(
+        String((a as any).createdAt || a.date || '')
+      );
+      return tDiff !== 0 ? tDiff : String(a.id || '').localeCompare(String(b.id || ''));
+    });
+
+  const sortDistributionsList = (list: TeamDistribution[]) =>
+    [...list].sort((a, b) => {
+      const tDiff = String((b as any).createdAt || b.transferDate || '').localeCompare(
+        String((a as any).createdAt || a.transferDate || '')
+      );
+      return tDiff !== 0 ? tDiff : String(a.id || '').localeCompare(String(b.id || ''));
+    });
+
   // Load finance transactions, QR accounts, and settings
   // Pass { skipFirestoreRead: true } on initial mount so onSnapshot performs the single Firestore read per collection
   const fetchFinance = async (options?: { skipFirestoreRead?: boolean }) => {
     setIsLoading(true);
     try {
       const data = await loadFinanceData({ skipFirestoreRead: options?.skipFirestoreRead });
-      const deletedIds = getDeletedFinanceIds();
-      setDonations((prev) => {
-        const map = new Map<string, DonationTransaction>();
-        for (const item of [...(initialDefaultFinanceData.donations || []), ...prev, ...(data.donations as DonationTransaction[])]) {
-          if (item && item.id && !deletedIds.has(String(item.id))) {
-            map.set(String(item.id), mergeFinanceRecordPair(map.get(String(item.id)), item));
-          }
-        }
-        return Array.from(map.values()).sort((a, b) =>
-          String((b as any).createdAt || b.date || '').localeCompare(String((a as any).createdAt || a.date || ''))
-        );
-      });
-      setDistributions((prev) => {
-        const map = new Map<string, TeamDistribution>();
-        for (const item of [...(initialDefaultFinanceData.distributions || []), ...prev, ...(data.distributions as TeamDistribution[])]) {
-          if (item && item.id && !deletedIds.has(String(item.id))) {
-            map.set(String(item.id), mergeFinanceRecordPair(map.get(String(item.id)), item));
-          }
-        }
-        return Array.from(map.values()).sort((a, b) =>
-          String((b as any).createdAt || b.transferDate || '').localeCompare(String((a as any).createdAt || a.transferDate || ''))
-        );
-      });
+      if (Array.isArray(data.donations)) {
+        setDonations(sortDonationsList(data.donations as DonationTransaction[]));
+      }
+      if (Array.isArray(data.distributions)) {
+        setDistributions(sortDistributionsList(data.distributions as TeamDistribution[]));
+      }
       if (data.financeSettings?.emergencyReservePercent !== undefined) {
         const p = Number(data.financeSettings.emergencyReservePercent);
         if (!isNaN(p) && p >= 0 && p <= 100) {
@@ -558,32 +544,21 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
         unsubDonations = onSnapshot(
           collection(db, 'donations_ledger'),
           (snap) => {
-            if (!snap.empty) {
-              const deletedIds = getDeletedFinanceIds();
-              const fsList = snap.docs
-                .map((d) => ({ id: d.id, ...d.data() } as DonationTransaction))
-                .filter((d) => d && d.id && !deletedIds.has(String(d.id)));
-              setDonations((prev) => {
-                const map = new Map<string, DonationTransaction>();
-                let cachedList: DonationTransaction[] = [];
-                try {
-                  const raw = localStorage.getItem('hb_cached_donations');
-                  if (raw) cachedList = JSON.parse(raw) || [];
-                } catch {}
-                for (const item of [...(initialDefaultFinanceData.donations || []), ...prev, ...cachedList, ...fsList]) {
-                  if (item && item.id && !deletedIds.has(String(item.id))) {
-                    const existing = map.get(String(item.id));
-                    map.set(String(item.id), mergeFinanceRecordPair(existing, item));
-                  }
+            // Firestore is the single authoritative source of truth across phone & desktop.
+            // Replace state directly with exact server documents (never merge stale localStorage or deleted defaults).
+            if (!snap.empty || !snap.metadata?.fromCache) {
+              const fsList = sortDonationsList(
+                snap.docs
+                  .map((d) => ({ id: d.id, ...d.data() } as DonationTransaction))
+                  .filter((d) => d && d.id)
+              );
+              setDonations(fsList);
+              safeSaveFinanceLocalStorage('hb_cached_donations', fsList);
+              try {
+                if (typeof localStorage !== 'undefined') {
+                  localStorage.removeItem('hb_deleted_finance_ids');
                 }
-                const merged = Array.from(map.values()).sort((a, b) =>
-                  String((b as any).createdAt || b.date || '').localeCompare(
-                    String((a as any).createdAt || a.date || '')
-                  )
-                );
-                safeSaveFinanceLocalStorage('hb_cached_donations', merged);
-                return merged;
-              });
+              } catch {}
             }
           },
           (err) => {
@@ -594,32 +569,20 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
         unsubDistributions = onSnapshot(
           collection(db, 'team_distributions'),
           (snap) => {
-            if (!snap.empty) {
-              const deletedIds = getDeletedFinanceIds();
-              const fsList = snap.docs
-                .map((d) => ({ id: d.id, ...d.data() } as TeamDistribution))
-                .filter((d) => d && d.id && !deletedIds.has(String(d.id)));
-              setDistributions((prev) => {
-                const map = new Map<string, TeamDistribution>();
-                let cachedList: TeamDistribution[] = [];
-                try {
-                  const raw = localStorage.getItem('hb_cached_distributions');
-                  if (raw) cachedList = JSON.parse(raw) || [];
-                } catch {}
-                for (const item of [...(initialDefaultFinanceData.distributions || []), ...prev, ...cachedList, ...fsList]) {
-                  if (item && item.id && !deletedIds.has(String(item.id))) {
-                    const existing = map.get(String(item.id));
-                    map.set(String(item.id), mergeFinanceRecordPair(existing, item));
-                  }
+            // Firestore is the single authoritative source of truth across phone & desktop.
+            if (!snap.empty || !snap.metadata?.fromCache) {
+              const fsList = sortDistributionsList(
+                snap.docs
+                  .map((d) => ({ id: d.id, ...d.data() } as TeamDistribution))
+                  .filter((d) => d && d.id)
+              );
+              setDistributions(fsList);
+              safeSaveFinanceLocalStorage('hb_cached_distributions', fsList);
+              try {
+                if (typeof localStorage !== 'undefined') {
+                  localStorage.removeItem('hb_deleted_finance_ids');
                 }
-                const merged = Array.from(map.values()).sort((a, b) =>
-                  String((b as any).createdAt || b.transferDate || '').localeCompare(
-                    String((a as any).createdAt || a.transferDate || '')
-                  )
-                );
-                safeSaveFinanceLocalStorage('hb_cached_distributions', merged);
-                return merged;
-              });
+              } catch {}
             }
           },
           (err) => {
@@ -1547,6 +1510,8 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
   // Collapsed Batches State (Map of batchId -> boolean)
   const [collapsedTeamBatchIds, setCollapsedTeamBatchIds] = useState<Record<string, boolean>>({});
   const [collapsedEmBatchIds, setCollapsedEmBatchIds] = useState<Record<string, boolean>>({});
+  const [expandedEmNoteIds, setExpandedEmNoteIds] = useState<Record<string, boolean>>({});
+  const [expandedEmBatchNoteIds, setExpandedEmBatchNoteIds] = useState<Record<string, boolean>>({});
 
   // Helper to check if a batch is collapsed: by default all batches are expanded so all saved records are visible
   const isTeamBatchCollapsed = (batchId: string, _bIdx: number): boolean => {
@@ -3037,6 +3002,8 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
                   const isCollapsed = isEmBatchCollapsed(batch.batchId, bIdx);
                   const emRoundNum = batch.round || bIdx + 1;
 
+                  const isBatchNoteExpanded = !!expandedEmBatchNoteIds[batch.batchId];
+
                   return (
                     /* EMERGENCY BATCH SECTION: Clear Prominent Divider Line Between Batches */
                     <div
@@ -3044,69 +3011,93 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
                       className="border-b-2 border-slate-300 dark:border-slate-650 pb-3 mb-3 last:border-b-0 last:pb-0 last:mb-0 space-y-2"
                     >
                       {/* BATCH HEADER: Number, Date, Arrow toggle, Member count, and Admin Actions */}
-                      <div className="flex flex-wrap items-center justify-between gap-1.5 px-0.5">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          {/* Collapse / Expand Arrow Button */}
-                          <button
-                            type="button"
-                            onClick={() => toggleEmBatchCollapse(batch.batchId, bIdx)}
-                            className="p-0.5 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 rounded-md hover:bg-slate-100 dark:hover:bg-slate-750 transition cursor-pointer flex items-center justify-center shrink-0"
-                            title={isCollapsed ? (language === 'lo' ? 'ກົດເພື່ອເບິ່ງລາຍການ' : 'Click to expand') : (language === 'lo' ? 'ກົດເພື່ອເຊື່ອງລາຍການ' : 'Click to collapse')}
-                          >
-                            {isCollapsed ? (
-                              <ChevronRight className="w-3.5 h-3.5 text-rose-500 dark:text-rose-400" />
-                            ) : (
-                              <ChevronDown className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
-                            )}
-                          </button>
-
-                          {/* Round Number Badge */}
-                          <span className="w-6 h-6 rounded-md bg-rose-600 text-white font-bold text-[11px] flex items-center justify-center font-mono shadow-xs shrink-0">
-                            {emRoundNum}
-                          </span>
-
-                          {batch.batchName && !batch.batchName.toLowerCase().startsWith('emergency') && !batch.batchName.startsWith('ສຸກເສິນ') && (
-                            <span className="font-bold text-[11px] text-slate-800 dark:text-white">
-                              {batch.batchName}
-                            </span>
-                          )}
-
-                          {/* Date only */}
-                          <span className="text-[11px] text-slate-600 dark:text-slate-300 font-bold">
-                            {formatFullDateWithMonth(batch.transferDate)}
-                          </span>
-
-                          {/* Member / item count */}
-                          <span className="text-[10px] text-slate-400 font-medium">
-                            • {batch.items.length} {language === 'lo' ? 'ລາຍການ' : 'items'}
-                          </span>
-
-                          {batch.notes && (
-                            <span className="text-[10px] text-slate-400 italic">
-                              ({batch.notes})
-                            </span>
-                          )}
-                        </div>
-                        {/* Emergency Batch Actions */}
-                        {!isReadOnly && (
-                          <div className="flex items-center gap-1">
+                      <div className="space-y-1.5 px-0.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 flex-wrap min-w-0 flex-1">
+                            {/* Collapse / Expand Arrow Button */}
                             <button
                               type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleDeleteBatch(
-                                  batch.batchId,
-                                  batch.batchName || (language === 'lo' ? `ສຸກເສິນ ງວດ ${emRoundNum}` : `Emergency #${emRoundNum}`),
-                                  batch.items.length,
-                                  batch.items.map((it: any) => it.id)
-                                );
-                              }}
-                              className="px-1.5 py-0.5 text-[10px] text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 rounded hover:bg-rose-100/50 dark:hover:bg-rose-950/50 transition cursor-pointer flex items-center gap-0.5 font-bold"
-                              title={language === 'lo' ? 'ລຶບງວດສຸກເສິນນີ້ທັງໝົດ' : 'Delete Emergency Batch'}
+                              onClick={() => toggleEmBatchCollapse(batch.batchId, bIdx)}
+                              className="p-0.5 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 rounded-md hover:bg-slate-100 dark:hover:bg-slate-750 transition cursor-pointer flex items-center justify-center shrink-0"
+                              title={isCollapsed ? (language === 'lo' ? 'ກົດເພື່ອເບິ່ງລາຍການ' : 'Click to expand') : (language === 'lo' ? 'ກົດເພື່ອເຊື່ອງລາຍການ' : 'Click to collapse')}
                             >
-                              <Trash2 className="w-2.5 h-2.5 text-rose-500" />
-                              <span className="hidden xs:inline">{language === 'lo' ? 'ລຶບງວດ' : 'Delete'}</span>
+                              {isCollapsed ? (
+                                <ChevronRight className="w-3.5 h-3.5 text-rose-500 dark:text-rose-400" />
+                              ) : (
+                                <ChevronDown className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
+                              )}
                             </button>
+
+                            {/* Round Number Badge */}
+                            <span className="w-6 h-6 rounded-md bg-rose-600 text-white font-bold text-[11px] flex items-center justify-center font-mono shadow-xs shrink-0">
+                              {emRoundNum}
+                            </span>
+
+                            {batch.batchName && !batch.batchName.toLowerCase().startsWith('emergency') && !batch.batchName.startsWith('ສຸກເສິນ') && (
+                              <span className="font-bold text-[11px] text-slate-800 dark:text-white break-words">
+                                {batch.batchName}
+                              </span>
+                            )}
+
+                            {/* Date only */}
+                            <span className="text-[11px] text-slate-600 dark:text-slate-300 font-bold whitespace-nowrap">
+                              {formatFullDateWithMonth(batch.transferDate)}
+                            </span>
+
+                            {/* Member / item count */}
+                            <span className="text-[10px] text-slate-400 font-medium whitespace-nowrap">
+                              • {batch.items.length} {language === 'lo' ? 'ລາຍການ' : 'items'}
+                            </span>
+
+                            {batch.notes && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setExpandedEmBatchNoteIds((prev) => ({
+                                    ...prev,
+                                    [batch.batchId]: !prev[batch.batchId],
+                                  }));
+                                }}
+                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/50 border border-slate-200 dark:border-slate-700 text-[9.5px] font-bold text-slate-600 dark:text-slate-300 transition cursor-pointer shrink-0"
+                                title={isBatchNoteExpanded ? (language === 'lo' ? 'ເຊື່ອງໝາຍເຫດ' : 'Hide note') : (language === 'lo' ? 'ເບິ່ງໝາຍເຫດ' : 'Show note')}
+                              >
+                                <span>{language === 'lo' ? 'ໝາຍເຫດ' : 'Note'}</span>
+                                {isBatchNoteExpanded ? (
+                                  <ChevronUp className="w-3 h-3 text-rose-500" />
+                                ) : (
+                                  <ChevronDown className="w-3 h-3 text-slate-400" />
+                                )}
+                              </button>
+                            )}
+                          </div>
+                          {/* Emergency Batch Actions */}
+                          {!isReadOnly && (
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleDeleteBatch(
+                                    batch.batchId,
+                                    batch.batchName || (language === 'lo' ? `ສຸກເສິນ ງວດ ${emRoundNum}` : `Emergency #${emRoundNum}`),
+                                    batch.items.length,
+                                    batch.items.map((it: any) => it.id)
+                                  );
+                                }}
+                                className="px-1.5 py-0.5 text-[10px] text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 rounded hover:bg-rose-100/50 dark:hover:bg-rose-950/50 transition cursor-pointer flex items-center gap-0.5 font-bold"
+                                title={language === 'lo' ? 'ລຶບງວດສຸກເສິນນີ້ທັງໝົດ' : 'Delete Emergency Batch'}
+                              >
+                                <Trash2 className="w-3 h-3 text-rose-500" />
+                                <span className="hidden xs:inline">{language === 'lo' ? 'ລຶບງວດ' : 'Delete'}</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        {batch.notes && isBatchNoteExpanded && (
+                          <div className="ml-6 px-2.5 py-1.5 rounded-md bg-slate-100/80 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-[10px] text-slate-600 dark:text-slate-300 italic break-words whitespace-normal leading-relaxed">
+                            {batch.notes}
                           </div>
                         )}
                       </div>
@@ -3131,96 +3122,128 @@ export const FinanceTab: React.FC<FinanceTabProps> = ({
                       ) : (
                         /* Expanded: Emergency Spreadsheet Rows & Bottom Total */
                         <div className="bg-slate-50/70 dark:bg-slate-800/40 rounded-lg border border-slate-200/80 dark:border-slate-700/60 overflow-hidden">
-                          {batch.items.map((d) => (
-                            <div
-                              key={d.id}
-                              onClick={() => setSelectedDistDetail(d)}
-                              className="grid grid-cols-12 items-center px-3 py-2 hover:bg-rose-50/70 dark:hover:bg-slate-750/70 text-xs transition cursor-pointer group"
-                            >
-                              {/* Recipient & Emergency Transfer Purpose / Note (ໂອນເຮັດຫຍັງ) */}
-                              <div className="col-span-6 flex items-start gap-2 min-w-0 py-0.5 pr-1">
-                                <div className="w-6 h-6 rounded-full bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 flex items-center justify-center font-bold text-[10px] shrink-0 border border-rose-300 dark:border-rose-700 shadow-xs mt-0.5">
-                                  <ShieldAlert className="w-3 h-3 text-rose-600 dark:text-rose-400" />
-                                </div>
-                                <div className="min-w-0 flex-1 space-y-0.5">
-                                  <div className="font-bold text-slate-800 dark:text-white text-[11px] group-hover:text-rose-600 dark:group-hover:text-rose-400 transition">
-                                    {d.recipientName}
+                          {batch.items.map((d) => {
+                            const isNoteExpanded = !!expandedEmNoteIds[d.id];
+                            return (
+                              <div
+                                key={d.id}
+                                onClick={() => setSelectedDistDetail(d)}
+                                className="px-3 py-2.5 hover:bg-rose-50/70 dark:hover:bg-slate-750/70 text-xs transition cursor-pointer group border-b border-slate-200/60 dark:border-slate-700/50 last:border-b-0"
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  {/* Left: Icon + Title + Note Toggle Arrow */}
+                                  <div className="flex items-start gap-2 min-w-0 flex-1">
+                                    <div className="w-6 h-6 rounded-full bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 flex items-center justify-center font-bold text-[10px] shrink-0 border border-rose-300 dark:border-rose-700 shadow-xs mt-0.5">
+                                      <ShieldAlert className="w-3 h-3 text-rose-600 dark:text-rose-400" />
+                                    </div>
+                                    <div className="min-w-0 flex-1 space-y-1">
+                                      <div className="font-bold text-slate-800 dark:text-white text-[11px] leading-snug break-words group-hover:text-rose-600 dark:group-hover:text-rose-400 transition">
+                                        {d.recipientName}
+                                      </div>
+                                      {d.notes ? (
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setExpandedEmNoteIds((prev) => ({
+                                              ...prev,
+                                              [d.id]: !prev[d.id],
+                                            }));
+                                          }}
+                                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-50 dark:bg-rose-950/70 hover:bg-rose-100 dark:hover:bg-rose-900/60 border border-rose-200 dark:border-rose-900/60 text-[9.5px] font-bold text-rose-700 dark:text-rose-300 transition cursor-pointer"
+                                          title={isNoteExpanded ? (language === 'lo' ? 'ເຊື່ອງໝາຍເຫດ' : 'Hide note') : (language === 'lo' ? 'ເບິ່ງໝາຍເຫດ' : 'Show note')}
+                                        >
+                                          <span>{language === 'lo' ? 'ໝາຍເຫດ' : 'Note'}</span>
+                                          {isNoteExpanded ? (
+                                            <ChevronUp className="w-3 h-3 shrink-0" />
+                                          ) : (
+                                            <ChevronDown className="w-3 h-3 shrink-0" />
+                                          )}
+                                        </button>
+                                      ) : (
+                                        <div className="text-[9px] text-slate-400 italic">
+                                          {language === 'lo' ? '(ບໍ່ມີໝາຍເຫດ)' : '(No note)'}
+                                        </div>
+                                      )}
+                                    </div>
                                   </div>
-                                  {/* ໝາຍເຫດວ່າ ໂອນເຮັດຫຍັງ (Emergency Purpose / Note) */}
-                                  {d.notes ? (
-                                    <div className="inline-flex items-start gap-1 text-[9.5px] text-rose-800 dark:text-rose-200 bg-rose-100/70 dark:bg-rose-950/70 px-1.5 py-0.2 rounded border border-rose-200 dark:border-rose-900/60 leading-tight">
-                                      <span className="font-bold text-rose-600 dark:text-rose-400 shrink-0">
-                                        {language === 'lo' ? 'ໝາຍເຫດ:' : 'Note:'}
-                                      </span>
-                                      <span className="font-medium break-words">{d.notes}</span>
+
+                                  {/* Right: Amount + Action Icons (stacked cleanly on mobile, inline on sm+) */}
+                                  <div className="shrink-0 flex flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-2">
+                                    <div className="font-bold text-[11px] sm:text-xs text-rose-600 dark:text-rose-400 font-mono whitespace-nowrap">
+                                      {d.amount.toLocaleString()} {currency}
                                     </div>
-                                  ) : (
-                                    <div className="text-[9px] text-slate-400 italic">
-                                      {language === 'lo' ? '(ບໍ່ມີໝາຍເຫດ)' : '(No note)'}
+
+                                    <div className="flex items-center justify-end gap-1">
+                                      {d.evidenceUrl && (
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setPreviewSlipUrl(d.evidenceUrl || null);
+                                          }}
+                                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-rose-50 dark:bg-rose-950/80 text-rose-700 dark:text-rose-300 rounded text-[9px] font-bold border border-rose-300 dark:border-rose-700 shadow-xs hover:bg-rose-100 transition cursor-pointer"
+                                          title={language === 'lo' ? 'ເບິ່ງສະລິບ' : 'Slip'}
+                                        >
+                                          <ImageIcon className="w-2.5 h-2.5 text-rose-500" />
+                                          <span className="hidden xs:inline">{language === 'lo' ? 'ສະລິບ' : 'Slip'}</span>
+                                        </button>
+                                      )}
+                                      {!isReadOnly && (
+                                        <>
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              setEditingEmergency(d);
+                                              setEmBatchId(d.batchId || '');
+                                              setEmBatchName(d.batchName || (language === 'lo' ? 'ສຸກເສິນ ງວດ 1' : 'Emergency #1'));
+                                              setEmRecipient(d.recipientName);
+                                              setEmAmount(String(d.amount));
+                                              setEmDate(d.transferDate || new Date().toISOString().split('T')[0]);
+                                              setEmTime(d.transferTime || '12:00');
+                                              setEmEvidence(d.evidenceUrl || '');
+                                              setEmStatus(d.status);
+                                              setEmNotes(d.notes || '');
+                                              setIsAddEmergencyOpen(true);
+                                            }}
+                                            className="p-1 text-slate-400 hover:text-rose-600 rounded hover:bg-rose-100/50 dark:hover:bg-rose-950/50 transition cursor-pointer"
+                                            title={language === 'lo' ? 'ແກ້ໄຂ' : 'Edit'}
+                                          >
+                                            <Edit2 className="w-3 h-3" />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              handleDeleteDist(d.id, d.recipientName, d.notes || d.batchName, d.amount, true);
+                                            }}
+                                            className="p-1 text-slate-400 hover:text-rose-600 rounded hover:bg-rose-100/50 dark:hover:bg-rose-950/50 transition cursor-pointer"
+                                            title={language === 'lo' ? 'ລຶບ' : 'Delete'}
+                                          >
+                                            <Trash2 className="w-3 h-3" />
+                                          </button>
+                                        </>
+                                      )}
                                     </div>
-                                  )}
+                                  </div>
                                 </div>
-                              </div>
 
-                              {/* Amount */}
-                              <div className="col-span-4 text-left pl-2 sm:pl-4 font-bold text-[11px] sm:text-xs text-rose-600 dark:text-rose-400 font-mono whitespace-nowrap">
-                                {d.amount.toLocaleString()} {currency}
-                              </div>
-
-                              {/* Actions: Evidence Slip, Edit, Delete */}
-                              <div className="col-span-2 text-center flex items-center justify-end gap-1 pr-1 sm:pr-2">
-                                {d.evidenceUrl && (
-                                  <button
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setPreviewSlipUrl(d.evidenceUrl || null);
-                                    }}
-                                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-rose-50 dark:bg-rose-950/80 text-rose-700 dark:text-rose-300 rounded text-[9px] font-bold border border-rose-300 dark:border-rose-700 shadow-xs hover:bg-rose-100 transition cursor-pointer"
-                                    title={language === 'lo' ? 'ເບິ່ງສະລິບ' : 'Slip'}
+                                {/* Expanded Note: full width below row so it never wraps narrowly or overlaps */}
+                                {d.notes && isNoteExpanded && (
+                                  <div
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="mt-2 ml-8 text-[10.5px] text-rose-800 dark:text-rose-200 bg-rose-100/70 dark:bg-rose-950/70 px-2.5 py-1.5 rounded-md border border-rose-200 dark:border-rose-900/60 leading-relaxed break-words whitespace-normal"
                                   >
-                                    <ImageIcon className="w-2.5 h-2.5 text-rose-500" />
-                                    <span className="hidden xs:inline">{language === 'lo' ? 'ສະລິບ' : 'Slip'}</span>
-                                  </button>
-                                )}
-                                {!isReadOnly && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setEditingEmergency(d);
-                                        setEmBatchId(d.batchId || '');
-                                        setEmBatchName(d.batchName || (language === 'lo' ? 'ສຸກເສິນ ງວດ 1' : 'Emergency #1'));
-                                        setEmRecipient(d.recipientName);
-                                        setEmAmount(String(d.amount));
-                                        setEmDate(d.transferDate || new Date().toISOString().split('T')[0]);
-                                        setEmTime(d.transferTime || '12:00');
-                                        setEmEvidence(d.evidenceUrl || '');
-                                        setEmStatus(d.status);
-                                        setEmNotes(d.notes || '');
-                                        setIsAddEmergencyOpen(true);
-                                      }}
-                                      className="p-1 text-slate-400 hover:text-rose-600 rounded hover:bg-rose-100/50 dark:hover:bg-rose-950/50 transition cursor-pointer"
-                                      title={language === 'lo' ? 'ແກ້ໄຂ' : 'Edit'}
-                                    >
-                                      <Edit2 className="w-3 h-3" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleDeleteDist(d.id, d.recipientName, d.notes || d.batchName, d.amount, true);
-                                      }}
-                                      className="p-1 text-slate-400 hover:text-rose-600 rounded hover:bg-rose-100/50 dark:hover:bg-rose-950/50 transition cursor-pointer"
-                                      title={language === 'lo' ? 'ລຶບ' : 'Delete'}
-                                    >
-                                      <Trash2 className="w-3 h-3" />
-                                    </button>
-                                  </>
+                                    <span className="font-bold text-rose-600 dark:text-rose-400 mr-1">
+                                      {language === 'lo' ? 'ໝາຍເຫດ:' : 'Note:'}
+                                    </span>
+                                    <span className="font-medium">{d.notes}</span>
+                                  </div>
                                 )}
                               </div>
-                            </div>
-                          ))}
+                            );
+                          })}
 
                           {/* Emergency Batch Bottom Total Row */}
                           <div className="px-3 py-2 bg-rose-500/10 dark:bg-rose-950/30 border-t border-rose-200/80 dark:border-rose-800/60 flex items-center justify-between">
