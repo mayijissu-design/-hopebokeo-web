@@ -1109,7 +1109,20 @@ export const HomeTab: React.FC<HomeTabProps> = ({
 
           {/* Right Column: Church Cards */}
           <div className="lg:col-span-4 xl:col-span-4 space-y-2.5 lg:pl-1 lg:pr-3">
-            {churchLocations.slice(0, 4).map((loc) => {
+            {(() => {
+              const topFive = churchLocations.slice(0, 5);
+              const kankham = churchLocations.find(
+                (c) =>
+                  c.id === 'V8208' ||
+                  c.name?.toLowerCase().includes('kankham') ||
+                  c.nameLo?.includes('ແກ່ນຄຳ') ||
+                  c.nameLo?.includes('ແກນຄຳ')
+              );
+              if (kankham && !topFive.some((c) => c.id === kankham.id)) {
+                return [...churchLocations.slice(0, 4), kankham];
+              }
+              return topFive;
+            })().map((loc) => {
               const isActive = activeLocationId === loc.id;
               const displayTitle = language === 'lo' ? loc.nameLo : language === 'th' ? loc.nameTh : loc.name;
               const displayDesc = language === 'lo' ? loc.descLo : language === 'th' ? loc.descTh : loc.desc;
@@ -1120,7 +1133,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                   onClick={() => {
                     setActiveLocationId(loc.id);
                   }}
-                  className={`group relative rounded-2xl overflow-hidden border transition-all duration-200 flex items-stretch justify-between cursor-pointer shadow-xs h-[84px] sm:h-[88px] ${
+                  className={`group relative rounded-2xl overflow-hidden border transition-all duration-200 flex items-stretch justify-between cursor-pointer shadow-xs h-[78px] sm:h-[82px] ${
                     isActive
                       ? 'bg-white dark:bg-slate-800 border-red-500/80 shadow-md ring-1 ring-red-400/30'
                       : 'bg-white/95 dark:bg-slate-900/95 border-slate-200/80 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 hover:shadow-sm'
